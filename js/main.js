@@ -448,7 +448,9 @@ function hitTest(clientX, clientY) {
 let picking = false;
 let down = null;
 canvas.addEventListener("pointerdown", (e) => (down = { x: e.clientX, y: e.clientY }));
-canvas.addEventListener("pointerup", (e) => {
+// 用 click 而不是 pointerup：在手指離開的瞬間就打開列表或照片的話，手機緊接著送出的「點擊」
+// 會落在剛出現的東西上（例如直接點開列表裡的第一張照片，或點到背景把照片關掉）。
+canvas.addEventListener("click", (e) => {
   if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
   down = null;
   const hit = hitTest(e.clientX, e.clientY);
@@ -603,9 +605,17 @@ $("btn-signout").addEventListener("click", async () => {
 // ----- 相片檢視 -----
 const viewer = $("viewer");
 let viewing = null;
-function openViewer(photo) {
+const viewerImg = $("viewer-img");
+viewerImg.addEventListener("load", () => {
+  viewerImg.classList.add("loaded");
+  viewerImg.parentElement.classList.remove("loading");
+});
+async function openViewer(photo) {
   viewing = photo;
-  $("viewer-img").src = photo.url;
+  // 先藏起上一張，等新照片載入後淡入
+  viewerImg.classList.remove("loaded");
+  viewerImg.parentElement.classList.add("loading");
+  viewerImg.src = photo.url;
   $("viewer-caption").textContent = photo.caption || "（沒有說明）";
   $("viewer-author").textContent = photo.author || "匿名";
   $("viewer-avatar").hidden = !photo.avatar;
@@ -613,6 +623,14 @@ function openViewer(photo) {
   $("viewer-date").textContent = new Date(photo.createdAt).toLocaleString("zh-TW", { dateStyle: "medium", timeStyle: "short" });
   $("viewer-loc").textContent = fmtLatLon(photo);
   $("viewer-delete").hidden = !store?.canDelete(photo);
+  if (viewer.open) return;
+  // 照片通常很快就載好：稍等一下（最多 0.35 秒）讓視窗一打開就是完整的照片，不會先空白再跳動
+  await Promise.race([viewerImg.decode().catch(() => {}), new Promise((r) => setTimeout(r, 350))]);
+  if (viewing !== photo || viewer.open) return;
+  if (viewerImg.complete && viewerImg.naturalWidth) {
+    viewerImg.classList.add("loaded");
+    viewerImg.parentElement.classList.remove("loading");
+  }
   viewer.showModal();
 }
 $("viewer-delete").addEventListener("click", async () => {
