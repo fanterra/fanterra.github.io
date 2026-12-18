@@ -46,7 +46,7 @@
    - Authorized JavaScript origins：`https://<你的帳號>.github.io`
    - Authorized redirect URIs：`https://xxxx.supabase.co/auth/v1/callback`（在 Supabase 的 Google provider 頁面可以直接複製）
 4. 複製 Client ID 和 Client Secret。
-5. Supabase 後台 → **Authentication → Sign In / Providers → Google** → 打開，貼上 Client ID / Secret → Save。
+5. Supabase 後台 → **Authentication → Sign In / Providers → Google** → 打開，貼上 Client ID / Secret → Save。同一頁的 **Email** 關掉（網站只用 Google 登入，避免有人繞過網站用 API 大量註冊帳號）。
 6. Supabase 後台 → **Authentication → URL Configuration**：
    - Site URL：`https://<你的帳號>.github.io/fanterra/`
    - Redirect URLs 加上：`https://<你的帳號>.github.io/fanterra/`（本機測試可再加 `http://localhost:8000/`）
