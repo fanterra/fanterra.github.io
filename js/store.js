@@ -34,6 +34,16 @@ async function createRemoteStore() {
   });
 
   // 暱稱存在帳號的 user_metadata：換手機也在，而且只有本人看得到（不會公開 Google 本名）
+  const toComment = (row) => ({
+    id: row.id,
+    photoId: row.photo_id,
+    userId: row.user_id,
+    body: row.body,
+    author: row.author || "",
+    avatar: row.avatar_url || "",
+    createdAt: row.created_at,
+  });
+
   const toUser = (u) =>
     u && {
       id: u.id,
@@ -127,6 +137,29 @@ async function createRemoteStore() {
       if (error) throw error;
       await sb.storage.from(BUCKET).remove([photo.imagePath, thumbPathOf(photo.imagePath)]);
     },
+    // ----- 留言 -----
+    async listComments(photo) {
+      const { data, error } = await sb.from("comments").select("*").eq("photo_id", photo.id).order("created_at").limit(300);
+      if (error) throw error;
+      return data.map(toComment);
+    },
+    async addComment(photo, body) {
+      if (!user) throw new Error("請先登入");
+      const { data, error } = await sb
+        .from("comments")
+        .insert({ photo_id: photo.id, body, author: user.nickname, avatar_url: user.avatar })
+        .select()
+        .single();
+      if (error) throw /row-level security/i.test(error.message || "") ? new Error("24 小時內最多留言 100 則，晚點再來吧") : error;
+      return toComment(data);
+    },
+    canDeleteComment(comment, photo) {
+      return !!user && (comment.userId === user.id || photo.userId === user.id || isAdmin);
+    },
+    async removeComment(comment) {
+      const { error } = await sb.from("comments").delete().eq("id", comment.id);
+      if (error) throw error;
+    },
     subscribe({ onInsert, onDelete }) {
       sb.channel("photos-feed")
         .on("postgres_changes", { event: "INSERT", schema: "public", table: "photos" }, (p) => onInsert(toPhoto(p.new)))
@@ -138,6 +171,10 @@ async function createRemoteStore() {
 
 function createLocalStore() {
   const KEY = "fanterra.photos.v1";
+  const CKEY = "fanterra.comments.v1";
+  const readComments = () => {
+    try { return JSON.parse(localStorage.getItem(CKEY)) || {}; } catch { return {}; }
+  };
   const read = () => {
     try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
   };
@@ -176,6 +213,27 @@ function createLocalStore() {
     },
     async remove(photo) {
       write(read().filter((p) => p.id !== photo.id));
+      const all = readComments();
+      delete all[photo.id];
+      localStorage.setItem(CKEY, JSON.stringify(all));
+    },
+    async listComments(photo) {
+      return readComments()[photo.id] || [];
+    },
+    async addComment(photo, body) {
+      const all = readComments();
+      const c = { id: crypto.randomUUID(), photoId: photo.id, body, author: "", avatar: "", createdAt: new Date().toISOString() };
+      all[photo.id] = [...(all[photo.id] || []), c];
+      localStorage.setItem(CKEY, JSON.stringify(all));
+      return c;
+    },
+    canDeleteComment() {
+      return true;
+    },
+    async removeComment(comment) {
+      const all = readComments();
+      all[comment.photoId] = (all[comment.photoId] || []).filter((c) => c.id !== comment.id);
+      localStorage.setItem(CKEY, JSON.stringify(all));
     },
     subscribe() {},
   };

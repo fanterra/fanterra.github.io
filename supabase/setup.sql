@@ -106,7 +106,48 @@ create policy "delete own files" on storage.objects
   for delete to authenticated
   using (bucket_id = 'photos' and ((storage.foldername(name))[1] = auth.uid()::text or public.is_admin()));
 
--- 3) 設定管理員 ---------------------------------------------------------------
+-- 3) 留言 -------------------------------------------------------------------
+create table if not exists public.comments (
+  id          uuid primary key default gen_random_uuid(),
+  created_at  timestamptz not null default now(),
+  photo_id    uuid not null references public.photos (id) on delete cascade, -- 照片刪掉時留言一起刪
+  user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  body        text not null check (char_length(btrim(body)) between 1 and 300),
+  author      text check (char_length(author) <= 40),
+  avatar_url  text check (char_length(avatar_url) <= 500)
+);
+create index if not exists comments_photo_idx on public.comments (photo_id, created_at);
+create index if not exists comments_user_created_idx on public.comments (user_id, created_at desc);
+alter table public.comments enable row level security;
+
+-- 每個人 24 小時內最多 100 則留言（管理員不受限制）
+create or replace function public.recent_comment_count() returns integer
+language sql stable security definer set search_path = ''
+as $$ select count(*)::int from public.comments
+      where user_id = auth.uid() and created_at > now() - interval '24 hours' $$;
+revoke execute on function public.recent_comment_count() from public, anon;
+grant execute on function public.recent_comment_count() to authenticated;
+
+grant select on public.comments to anon, authenticated;
+grant insert, delete on public.comments to authenticated;
+
+drop policy if exists "comments are public" on public.comments;
+create policy "comments are public" on public.comments
+  for select to anon, authenticated using (true);
+
+drop policy if exists "signed-in users add comments" on public.comments;
+create policy "signed-in users add comments" on public.comments
+  for insert to authenticated
+  with check (user_id = auth.uid() and (public.recent_comment_count() < 100 or public.is_admin()));
+
+-- 留言的人、照片的主人、管理員可以刪留言
+drop policy if exists "delete comments" on public.comments;
+create policy "delete comments" on public.comments
+  for delete to authenticated
+  using (user_id = auth.uid() or public.is_admin()
+         or exists (select 1 from public.photos p where p.id = photo_id and p.user_id = auth.uid()));
+
+-- 4) 設定管理員 ---------------------------------------------------------------
 -- 先用那個 Google 帳號登入網站一次，再把下面這行的 email 換掉、拿掉開頭的 -- 執行。
 -- 注意：這個檔案在公開的 GitHub 上，不要把真的 email 存進這裡。
 -- insert into public.admins (user_id) select id from auth.users where lower(email) = lower('你的帳號@gmail.com') on conflict do nothing;

@@ -443,6 +443,265 @@ const atmosphere = new THREE.Mesh(
 );
 scene.add(atmosphere);
 
+// ---------- 太陽 ----------
+// 以畫面高度的一半為 1，維持固定視角大小
+const SUN_RADIUS = 0.014;
+const SUN_HALO = 0.48;
+
+const sunGeometry = new THREE.PlaneGeometry(2, 2);
+
+function makeSunLayer(depthTest, renderOrder) {
+  const material = new THREE.ShaderMaterial({
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthTest,
+    depthWrite: false,
+    toneMapped: false,
+    uniforms: {
+      uCenter: { value: new THREE.Vector2() },
+      uAspect: { value: 1 },
+      uDepth: { value: 1 },
+      uRadius: { value: SUN_RADIUS },
+      uHalo: { value: SUN_HALO },
+      uEarth: { value: 1 },
+      uOpacity: { value: 0 },
+      uEdge: { value: 0 },
+      uEclipse: { value: 1 },
+    },
+    vertexShader: `
+      uniform vec2 uCenter;
+      uniform float uAspect;
+      uniform float uDepth;
+      uniform float uHalo;
+
+      varying vec2 vOffset;
+      varying vec2 vScreen;
+
+      void main() {
+        vOffset = position.xy * uHalo;
+        vScreen = uCenter + vOffset;
+
+        vec2 ndc = vec2(vScreen.x / uAspect, vScreen.y);
+
+        // 直接定位於畫面，保留正確的深度
+        vec4 clip = projectionMatrix * vec4(0.0, 0.0, -uDepth, 1.0);
+        clip.xy = ndc * clip.w;
+        gl_Position = clip;
+      }
+    `,
+    fragmentShader: `
+      uniform float uRadius;
+      uniform float uHalo;
+      uniform float uEarth;
+      uniform float uOpacity;
+      uniform float uEdge;
+      uniform float uEclipse;
+
+      varying vec2 vOffset;
+      varying vec2 vScreen;
+
+      // 固定於感光面的微量抖色，減少暗部色階
+      float dither(vec2 p) {
+        return fract(52.9829189 * fract(dot(
+          p, vec2(0.06711056, 0.00583715)
+        )));
+      }
+
+      void main() {
+        float r = length(vOffset);
+        if (r >= uHalo) discard;
+
+        float x = r / uRadius;
+        float aa = max(fwidth(x), 0.025);
+
+        // 過曝的太陽圓盤與柔和邊緣
+        float disk = 1.0 - smoothstep(
+          0.93 - aa, 1.07 + aa, x
+        );
+
+        // 鏡頭散射：近端柔光與遠端低強度光暈
+        float nearGlow = 0.68 * exp(-0.88 * x);
+        float bloom = 0.32 / (1.0 + 0.22 * x * x);
+        float veil = 0.075 / (1.0 + 0.018 * x * x);
+
+        // 微弱的光圈繞射，固定於鏡頭方向
+        vec2 p = vOffset / uRadius;
+        vec2 q = mat2(
+           0.978148, 0.207912,
+          -0.207912, 0.978148
+        ) * p;
+
+        float axis = min(abs(q.x), abs(q.y));
+        float width = 0.095 + 0.012 * x;
+        float diffraction = 0.055
+          * exp(-axis / width)
+          * exp(-0.24 * x)
+          * smoothstep(0.8, 1.6, x);
+
+        // 僅在外圍帶一點暖色
+        vec3 white = vec3(1.0);
+        vec3 warm = vec3(1.0, 0.944, 0.858);
+        vec3 tint = mix(white, warm, smoothstep(2.0, 13.0, x));
+
+        float falloff = 1.0 - smoothstep(0.62, 1.0, r / uHalo);
+
+        vec3 core = white * (1.38 * disk);
+        vec3 glare = (
+          white * nearGlow +
+          tint * (bloom + veil) +
+          white * diffraction
+        ) * falloff;
+
+        // 避免光暈覆蓋地表
+        float limb = length(vScreen) - uEarth;
+        float outside = smoothstep(-0.002, 0.018, limb);
+
+        // 手機滿版時，只保留靠近光源的局部亮光
+        float edgeCore = 1.0 - smoothstep(1.2, 2.8, x);
+        float edgeGlow = exp(-0.48 * x);
+
+        float coreMask = mix(outside, 1.0, uEdge * edgeCore);
+        float glowMask = mix(outside, 1.0, uEdge * edgeGlow);
+
+        // 日食時，隨可見光源面積減弱鏡頭散射
+        vec3 light = core * coreMask
+          + glare * glowMask * uEclipse;
+
+        // 直接輸出顯示亮度，不經 AgX 壓縮
+        light = min(light, vec3(1.0)) * uOpacity;
+
+        float noise = (dither(gl_FragCoord.xy) - 0.5) / 255.0;
+        float strength = smoothstep(0.0, 0.012, light.r);
+        light += vec3(noise * strength);
+
+        gl_FragColor = vec4(max(light, vec3(0.0)), 1.0);
+      }
+    `,
+  });
+
+  const mesh = new THREE.Mesh(sunGeometry, material);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = renderOrder;
+  mesh.visible = false;
+  scene.add(mesh);
+
+  return mesh;
+}
+
+// 前層處理畫面邊緣，後層由地球遮擋
+const sunFront = makeSunLayer(false, 10);
+const sunBack = makeSunLayer(true, 0);
+
+const sunTmp = {
+  v: new THREE.Vector3(),
+  right: new THREE.Vector3(),
+  up: new THREE.Vector3(),
+  ux: 1,
+  uy: 0,
+};
+
+function updateSunSprite(dt) {
+  const { v, right, up } = sunTmp;
+  const C = camera.position.length();
+
+  v.copy(camera.position).divideScalar(C);
+
+  const cosG = THREE.MathUtils.clamp(sunDir.dot(v), -1, 1);
+  const g = Math.acos(cosG);
+  const sinG = Math.sqrt(Math.max(0, 1 - cosG * cosG));
+
+  // 太陽在畫面上的方向
+  right.set(1, 0, 0).applyQuaternion(camera.quaternion);
+  up.set(0, 1, 0).applyQuaternion(camera.quaternion);
+
+  const ux = sunDir.dot(right);
+  const uy = sunDir.dot(up);
+  const ul = Math.hypot(ux, uy);
+
+  if (ul > 1e-4) {
+    sunTmp.ux = ux / ul;
+    sunTmp.uy = uy / ul;
+  }
+
+  const tanHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
+  const a = camera.aspect;
+
+  // 地球輪廓的實際投影半徑
+  const earth = R / (Math.sqrt(Math.max(C * C - R * R, 1e-6)) * tanHalf);
+
+  // 光源位於大氣層外側，轉到背面時逐漸進入地球輪廓
+  const limb = 1.04 * R / (
+    Math.sqrt(Math.max(C * C - 1.04 * 1.04 * R * R, 1e-6)) * tanHalf
+  );
+
+  const distance = 1.3 * limb * (cosG < 0 ? sinG : 1);
+
+  let x = sunTmp.ux * distance;
+  let y = sunTmp.uy * distance;
+
+  // 窄螢幕保留完整的光源中心
+  const inset = SUN_RADIUS * 1.65;
+  const fit = Math.min(
+    1,
+    Math.max(a - inset, inset) / Math.max(Math.abs(x), 1e-6),
+    (1 - inset) / Math.max(Math.abs(y), 1e-6)
+  );
+
+  x *= fit;
+  y *= fit;
+
+  const projected = Math.hypot(x, y);
+
+  // 正對白晝面時淡出
+  const vis = cosG > 0
+    ? THREE.MathUtils.smoothstep(sinG, 0.15, 0.4)
+    : 1;
+
+  const back = THREE.MathUtils.smoothstep(g, 1.75, 2.05);
+
+  // 畫面容不下地球時，允許光源停在邊緣
+  const edge = THREE.MathUtils.smoothstep(1 - fit, 0, 0.045);
+
+  // 依太陽圓盤露出比例估算散射亮度
+  const separation = (projected - earth) / SUN_RADIUS;
+  const t = THREE.MathUtils.clamp(separation, -1, 1);
+  const visibleDisk = (
+    Math.acos(-t) + t * Math.sqrt(Math.max(0, 1 - t * t))
+  ) / Math.PI;
+
+  // 全食附近僅留少量繞過地球邊緣的光
+  const leak = 0.045 * Math.exp(-Math.max(0, -separation) * 0.32);
+  const eclipse = Math.min(1, Math.sqrt(visibleDisk) + leak);
+
+  const frontWeight = vis * (1 - back);
+  const backWeight = vis * back;
+
+  sunFront.visible = frontWeight > 0.001;
+  sunBack.visible = backWeight > 0.001 && projected + SUN_HALO > earth;
+
+  if (sunFront.visible) {
+    const u = sunFront.material.uniforms;
+    u.uCenter.value.set(x, y);
+    u.uAspect.value = a;
+    u.uDepth.value = C + 3;
+    u.uEarth.value = earth;
+    u.uOpacity.value = frontWeight;
+    u.uEdge.value = edge;
+    u.uEclipse.value = 1;
+  }
+
+  if (sunBack.visible) {
+    const u = sunBack.material.uniforms;
+    u.uCenter.value.set(x, y);
+    u.uAspect.value = a;
+    u.uDepth.value = C + 3;
+    u.uEarth.value = earth;
+    u.uOpacity.value = backWeight;
+    u.uEdge.value = 0;
+    u.uEclipse.value = eclipse;
+  }
+}
+
 // 星空
 {
   const N = 5000, pos = new Float32Array(N * 3), col = new Float32Array(N * 3);
@@ -769,6 +1028,7 @@ function frame() {
   }
   clouds.rotation.y += dt * 0.0035;
   updateDetail(dt);
+  updateSunSprite(dt);
 
   updateHover();
   renderer.render(scene, camera);
@@ -836,6 +1096,10 @@ function renderAccount() {
     $("me-name").textContent = u.name;
     $("me-avatar").src = u.avatar || "favicon.svg";
   }
+  if (viewer.open) {
+    renderCommentForm();
+    renderComments();
+  }
 }
 async function signIn() {
   try {
@@ -900,6 +1164,7 @@ async function openViewer(photo) {
   $("viewer-date").textContent = new Date(photo.createdAt).toLocaleString("zh-TW", { dateStyle: "medium", timeStyle: "short" });
   $("viewer-loc").textContent = fmtLatLon(photo);
   $("viewer-delete").hidden = !store?.canDelete(photo);
+  loadComments(photo);
   if (viewer.open) return;
   // 照片通常很快就載好：稍等一下（最多 0.35 秒）讓視窗一打開就是完整的照片，不會先空白再跳動
   await Promise.race([viewerImg.decode().catch(() => {}), new Promise((r) => setTimeout(r, 350))]);
@@ -922,6 +1187,116 @@ $("viewer-delete").addEventListener("click", async () => {
     toast("刪除失敗：" + (e.message || e), 6000);
   }
 });
+
+// ----- 留言 -----
+let comments = [];
+let commentsFor = null;
+function timeAgo(iso) {
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 60) return "剛剛";
+  if (s < 3600) return `${Math.floor(s / 60)} 分鐘前`;
+  if (s < 86400) return `${Math.floor(s / 3600)} 小時前`;
+  if (s < 86400 * 7) return `${Math.floor(s / 86400)} 天前`;
+  return new Date(iso).toLocaleDateString("zh-TW");
+}
+function renderComments() {
+  const photo = viewing;
+  $("comment-count").textContent = comments.length ? ` · ${comments.length}` : "";
+  $("comment-list").replaceChildren(
+    ...comments.map((c) => {
+      const li = document.createElement("li");
+      li.className = "comment";
+      const img = document.createElement("img");
+      img.className = "c-avatar";
+      img.alt = "";
+      img.referrerPolicy = "no-referrer";
+      img.src = c.avatar || "favicon.svg";
+      const main = document.createElement("div");
+      main.className = "c-main";
+      const head = document.createElement("p");
+      head.className = "c-head";
+      const name = document.createElement("b");
+      name.textContent = c.author || "匿名";
+      head.append(name, timeAgo(c.createdAt));
+      const text = document.createElement("p");
+      text.className = "c-text";
+      text.textContent = c.body;
+      main.append(head, text);
+      li.append(img, main);
+      if (photo && store?.canDeleteComment(c, photo)) {
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "icon-btn c-del";
+        del.title = "刪除留言";
+        del.setAttribute("aria-label", "刪除留言");
+        del.innerHTML = '<svg class="ic"><use href="#i-trash"/></svg>';
+        del.addEventListener("click", async () => {
+          if (!confirm("確定要刪除這則留言嗎？")) return;
+          try {
+            await store.removeComment(c);
+            comments = comments.filter((x) => x.id !== c.id);
+            renderComments();
+          } catch (e) {
+            showCommentError("刪除失敗：" + (e.message || e));
+          }
+        });
+        li.append(del);
+      }
+      return li;
+    })
+  );
+}
+function renderCommentForm() {
+  const needLogin = !!store?.requiresLogin && !store.user;
+  $("comment-form").hidden = needLogin;
+  $("comment-login").hidden = !needLogin;
+  const nick = store?.user?.nickname;
+  $("comment-input").placeholder = nick ? `以「${nick}」留言…` : store?.user ? "匿名留言…" : "留言…";
+}
+function showCommentError(msg) {
+  $("comment-error").textContent = msg;
+  $("comment-error").hidden = !msg;
+}
+async function loadComments(photo) {
+  commentsFor = photo.id;
+  comments = [];
+  showCommentError("");
+  renderComments();
+  renderCommentForm();
+  if (!store?.listComments) return;
+  try {
+    const list = await store.listComments(photo);
+    if (commentsFor !== photo.id) return; // 已經換成別張照片了
+    comments = list;
+    renderComments();
+  } catch (e) {
+    console.error(e);
+  }
+}
+$("comment-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = $("comment-input");
+  const body = input.value.trim().slice(0, 300);
+  const photo = viewing;
+  if (!body || !photo) return;
+  const btn = $("comment-send");
+  btn.disabled = true;
+  showCommentError("");
+  try {
+    const c = await store.addComment(photo, body);
+    input.value = "";
+    if (commentsFor === photo.id) {
+      comments.push(c);
+      renderComments();
+      $("comment-list").lastElementChild?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    }
+  } catch (e2) {
+    showCommentError("留言失敗：" + (e2.message || e2));
+  } finally {
+    btn.disabled = false;
+  }
+});
+$("comment-login").addEventListener("click", () => signIn());
 
 // ----- 照片列表 -----
 let galleryOnly = null; // 只列出某個地點的照片時：那些照片的 id
