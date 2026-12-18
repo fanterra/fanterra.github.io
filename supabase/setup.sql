@@ -17,6 +17,20 @@ create index if not exists photos_created_at_idx on public.photos (created_at de
 
 alter table public.photos enable row level security;
 
+-- 管理員名單：管理員可以刪除任何人的照片。
+-- 這張表沒有開放任何讀取權限，網站訪客查不到誰是管理員。
+create table if not exists public.admins (
+  user_id uuid primary key references auth.users (id) on delete cascade
+);
+alter table public.admins enable row level security;
+
+-- 只回答「目前登入的人」是不是管理員
+create or replace function public.is_admin() returns boolean
+language sql stable security definer set search_path = ''
+as $ select exists (select 1 from public.admins where user_id = auth.uid()) $;
+revoke execute on function public.is_admin() from public, anon;
+grant execute on function public.is_admin() to authenticated;
+
 grant select on public.photos to anon, authenticated;
 grant insert, delete on public.photos to authenticated;
 
@@ -31,10 +45,10 @@ create policy "signed-in users add own photos" on public.photos
   for insert to authenticated
   with check (user_id = auth.uid() and image_path like auth.uid()::text || '/%');
 
--- 只能刪自己的照片
+-- 只能刪自己的照片（管理員可以刪任何照片）
 drop policy if exists "users delete own photos" on public.photos;
 create policy "users delete own photos" on public.photos
-  for delete to authenticated using (user_id = auth.uid());
+  for delete to authenticated using (user_id = auth.uid() or public.is_admin());
 
 -- 新照片即時出現在其他人的畫面上
 do $$ begin
@@ -56,14 +70,19 @@ create policy "upload to own folder" on storage.objects
   for insert to authenticated
   with check (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
 
--- 刪除檔案時 Storage API 也需要 select 權限（只開放自己的資料夾）
+-- 刪除檔案時 Storage API 也需要 select 權限（只開放自己的資料夾；管理員全部）
 drop policy if exists "read own files" on storage.objects;
 create policy "read own files" on storage.objects
   for select to authenticated
-  using (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
+  using (bucket_id = 'photos' and ((storage.foldername(name))[1] = auth.uid()::text or public.is_admin()));
 
--- 只能刪自己的檔案
+-- 只能刪自己的檔案（管理員可以刪任何檔案）
 drop policy if exists "delete own files" on storage.objects;
 create policy "delete own files" on storage.objects
   for delete to authenticated
-  using (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
+  using (bucket_id = 'photos' and ((storage.foldername(name))[1] = auth.uid()::text or public.is_admin()));
+
+-- 3) 設定管理員 ---------------------------------------------------------------
+-- 先用那個 Google 帳號登入網站一次，再把下面這行的 email 換掉、拿掉開頭的 -- 執行。
+-- 注意：這個檔案在公開的 GitHub 上，不要把真的 email 存進這裡。
+-- insert into public.admins (user_id) select id from auth.users where lower(email) = lower('你的帳號@gmail.com') on conflict do nothing;

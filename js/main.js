@@ -224,7 +224,7 @@ const hoverMat = new THREE.MeshBasicMaterial({ color: 0xfff1c9, toneMapped: fals
 const hitMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
 const UP = new THREE.Vector3(0, 1, 0);
 const markers = new Map(); // id -> group
-const hitTargets = [];
+let activeHits = []; // 目前畫面上點得到的標記（單張或合併的）
 
 function orient(obj, lat, lon) {
   const n = latLonToVec(lat, lon, 1);
@@ -245,15 +245,148 @@ function addMarker(photo, pop = false) {
   g.userData.hit = hit;
   markerRoot.add(g);
   markers.set(photo.id, g);
-  hitTargets.push(hit);
 }
 function removeMarker(id) {
   const g = markers.get(id);
   if (!g) return;
   markerRoot.remove(g);
   markers.delete(id);
-  hitTargets.splice(hitTargets.indexOf(g.userData.hit), 1);
   if (hovered === g.userData.hit) hovered = null;
+}
+
+// ---------- 合併太近的標記 ----------
+// 在螢幕上靠太近的照片合成一個帶數字的點；拉近後會自動分開。
+const clusterRoot = new THREE.Group();
+scene.add(clusterRoot);
+const clusterHitGeo = new THREE.SphereGeometry(0.035, 8, 6).translate(0, 0.035, 0);
+const badgeTextures = new Map();
+function badgeTexture(n) {
+  const label = n > 99 ? "99+" : String(n);
+  let t = badgeTextures.get(label);
+  if (t) return t;
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const x = c.getContext("2d");
+  x.beginPath();
+  x.arc(64, 64, 57, 0, Math.PI * 2);
+  x.fillStyle = "#ffb547";
+  x.fill();
+  x.lineWidth = 7;
+  x.strokeStyle = "rgba(255,255,255,.92)";
+  x.stroke();
+  x.fillStyle = "#2b1700";
+  x.font = `700 ${label.length > 2 ? 44 : 60}px system-ui, "Segoe UI", sans-serif`;
+  x.textAlign = "center";
+  x.textBaseline = "middle";
+  x.fillText(label, 64, 68);
+  t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  badgeTextures.set(label, t);
+  return t;
+}
+const clusterPool = [];
+function makeCluster() {
+  const g = new THREE.Group();
+  const badge = new THREE.Sprite(new THREE.SpriteMaterial({ toneMapped: false, depthWrite: false }));
+  badge.position.y = 0.04;
+  badge.scale.setScalar(0.042);
+  const hit = new THREE.Mesh(clusterHitGeo, hitMat);
+  hit.userData.cluster = g;
+  g.add(new THREE.Mesh(pinGeo, pinMat), badge, hit);
+  g.userData.badge = badge;
+  g.userData.hit = hit;
+  g.userData.photos = [];
+  clusterRoot.add(g);
+  return g;
+}
+
+// 標記大小跟著縮放，在螢幕上維持差不多大
+const markerScale = (dist) => THREE.MathUtils.clamp((dist - R) * 0.6, 0.05, 1.5);
+const pxPerUnit = () => innerHeight / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+// 兩個點在螢幕上距離小於這個（像素）就合併
+const mergePx = (dist) => Math.max(18, ((0.0105 * markerScale(dist)) / Math.max(dist - R, 0.01)) * pxPerUnit() * 2.6);
+
+const tmpV = new THREE.Vector3();
+function recluster(s) {
+  camera.updateMatrixWorld();
+  const T = mergePx(camera.position.length());
+  const cells = new Map();
+  const groups = [];
+  for (const g of markers.values()) {
+    g.visible = true;
+    if (g.position.dot(camera.position) <= R * R) continue; // 在地球背面
+    tmpV.copy(g.position).multiplyScalar(1 + 0.034 * s).project(camera);
+    const x = ((tmpV.x + 1) / 2) * innerWidth, y = ((1 - tmpV.y) / 2) * innerHeight;
+    const cx = Math.floor(x / T), cy = Math.floor(y / T);
+    let best = null, bd = T * T;
+    for (let i = -1; i <= 1; i++)
+      for (let j = -1; j <= 1; j++)
+        for (const c of cells.get(`${cx + i},${cy + j}`) || []) {
+          const d = (c.x - x) ** 2 + (c.y - y) ** 2;
+          if (d < bd) { bd = d; best = c; }
+        }
+    if (best) best.members.push(g);
+    else {
+      const c = { x, y, members: [g] };
+      groups.push(c);
+      const k = `${cx},${cy}`;
+      if (!cells.has(k)) cells.set(k, []);
+      cells.get(k).push(c);
+    }
+  }
+  activeHits = [];
+  let used = 0;
+  for (const c of groups) {
+    if (c.members.length === 1) {
+      activeHits.push(c.members[0].userData.hit);
+      continue;
+    }
+    const cg = clusterPool[used] || (clusterPool[used] = makeCluster());
+    used++;
+    tmpV.set(0, 0, 0);
+    for (const g of c.members) {
+      g.visible = false;
+      tmpV.add(g.position);
+    }
+    tmpV.normalize();
+    cg.position.copy(tmpV).multiplyScalar(R);
+    cg.quaternion.setFromUnitVectors(UP, tmpV);
+    cg.scale.setScalar(s);
+    cg.visible = true;
+    cg.userData.photos = c.members.map((g) => g.userData.hit.userData.photo);
+    const n = c.members.length;
+    if (cg.userData.n !== n) {
+      cg.userData.n = n;
+      cg.userData.badge.material.map = badgeTexture(n);
+      cg.userData.badge.material.needsUpdate = true;
+    }
+    activeHits.push(cg.userData.hit);
+  }
+  for (let i = used; i < clusterPool.length; i++) clusterPool[i].visible = false;
+  if (hovered && !activeHits.includes(hovered)) {
+    if (hovered.userData.head) hovered.userData.head.material = headMat;
+    hovered = null;
+    pendingMove = lastMove;
+  }
+}
+
+// 點合併的點：拉得開就飛近一點；近到怎麼拉都分不開就列出那裡的照片
+function openCluster(list) {
+  const dirs = list.map((p) => latLonToVec(p.lat, p.lon, 1));
+  const center = dirs.reduce((a, v) => a.add(v), new THREE.Vector3()).normalize();
+  const spread = 2 * Math.max(...dirs.map((v) => v.angleTo(center)));
+  const K = pxPerUnit();
+  const minGap = controls.minDistance - R;
+  const cur = camera.position.length() - R;
+  const splittable = (gap) => (spread / gap) * K > mergePx(R + gap) * 1.4;
+  if (splittable(minGap) && cur > minGap * 1.15) {
+    let gap = cur * 0.5;
+    while (gap > minGap && !splittable(gap)) gap *= 0.8;
+    flyTo(vecToLatLon(center), R + Math.max(gap, minGap));
+  } else {
+    showGallery(new Set(list.map((p) => p.id)));
+  }
 }
 
 // 「我的位置」標記（藍色脈衝）
@@ -309,7 +442,7 @@ function hitTest(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
   ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
-  return raycaster.intersectObjects([earth, ...hitTargets], false)[0] || null;
+  return raycaster.intersectObjects([earth, ...activeHits], false)[0] || null;
 }
 
 let picking = false;
@@ -324,22 +457,24 @@ canvas.addEventListener("pointerup", (e) => {
     return;
   }
   if (hit?.object.userData.photo) openViewer(hit.object.userData.photo);
+  else if (hit?.object.userData.cluster) openCluster(hit.object.userData.cluster.userData.photos);
 });
 
 let hovered = null;
 let pendingMove = null;
+let lastMove = null;
 canvas.addEventListener("pointermove", (e) => {
-  if (e.pointerType === "mouse") pendingMove = e;
+  if (e.pointerType === "mouse") pendingMove = lastMove = e;
 });
 function updateHover() {
   if (!pendingMove) return;
   const hit = hitTest(pendingMove.clientX, pendingMove.clientY);
   pendingMove = null;
-  const h = hit?.object.userData.photo ? hit.object : null;
+  const h = hit?.object.userData.photo || hit?.object.userData.cluster ? hit.object : null;
   if (h !== hovered) {
-    if (hovered) hovered.userData.head.material = headMat;
+    if (hovered?.userData.head) hovered.userData.head.material = headMat;
     hovered = h;
-    if (hovered) hovered.userData.head.material = hoverMat;
+    if (hovered?.userData.head) hovered.userData.head.material = hoverMat;
   }
   canvas.style.cursor = hovered ? "pointer" : picking ? "crosshair" : "grab";
 }
@@ -368,13 +503,13 @@ function frame() {
   controls.rotateSpeed = THREE.MathUtils.clamp((dist - R) * 0.45, 0.06, 1);
   controls.update();
 
-  // 標記大小跟著縮放，在螢幕上維持差不多大
-  const s = THREE.MathUtils.clamp((dist - R) * 0.6, 0.05, 1.5);
+  const s = markerScale(dist);
   for (const g of markerRoot.children) {
     if (g.userData.pop < 1) g.userData.pop = Math.min(1, g.userData.pop + dt * 2.5);
     const p = g.userData.pop;
     g.scale.setScalar(s * p * (p < 1 ? 1 + Math.sin(p * Math.PI) * 0.8 : 1));
   }
+  recluster(s);
   pickMarker.scale.setScalar(s);
   if (me.visible) {
     me.scale.setScalar(s);
@@ -481,7 +616,8 @@ function openViewer(photo) {
   viewer.showModal();
 }
 $("viewer-delete").addEventListener("click", async () => {
-  if (!viewing || !confirm("確定要刪除這張照片嗎？")) return;
+  const others = viewing && store?.user && viewing.userId && viewing.userId !== store.user.id;
+  if (!viewing || !confirm(others ? "這不是你的照片。確定要刪除嗎？" : "確定要刪除這張照片嗎？")) return;
   try {
     await store.remove(viewing);
     removePhoto(viewing.id);
@@ -493,11 +629,20 @@ $("viewer-delete").addEventListener("click", async () => {
 });
 
 // ----- 照片列表 -----
+let galleryOnly = null; // 只列出某個地點的照片時：那些照片的 id
 function renderGallery() {
+  let list = galleryOnly ? photos.filter((p) => galleryOnly.has(p.id)) : photos;
+  if (galleryOnly && !list.length) {
+    galleryOnly = null;
+    list = photos;
+  }
+  const here = !!galleryOnly;
   $("photo-count").textContent = photos.length;
-  $("gallery-empty").hidden = photos.length > 0;
+  const title = $("gallery-title"); // ?. ：舊版快取的 index.html 沒有這個 id
+  if (title) title.textContent = here ? `這裡有 ${list.length} 張照片` : "最新照片";
+  $("gallery-empty").hidden = list.length > 0;
   $("gallery-list").replaceChildren(
-    ...photos.slice(0, 100).map((p) => {
+    ...list.slice(0, 100).map((p) => {
       const li = document.createElement("li");
       const b = document.createElement("button");
       const img = document.createElement("img");
@@ -515,6 +660,7 @@ function renderGallery() {
       box.append(c, m);
       b.append(img, box);
       b.addEventListener("click", () => {
+        if (here) return openViewer(p); // 已經在那個地點了
         flyTo(p, 1.6);
         if (matchMedia("(max-width: 600px)").matches) $("gallery").hidden = true;
         setTimeout(() => openViewer(p), 1500);
@@ -536,8 +682,20 @@ function removePhoto(id) {
   removeMarker(id);
   renderGallery();
 }
-$("btn-gallery").addEventListener("click", () => ($("gallery").hidden = !$("gallery").hidden));
-document.querySelector("[data-close='gallery']").addEventListener("click", () => ($("gallery").hidden = true));
+function showGallery(only = null) {
+  galleryOnly = only;
+  renderGallery();
+  $("gallery").hidden = false;
+  $("gallery-list").scrollTop = 0;
+}
+$("btn-gallery").addEventListener("click", () => {
+  if ($("gallery").hidden || galleryOnly) showGallery();
+  else $("gallery").hidden = true;
+});
+document.querySelector("[data-close='gallery']").addEventListener("click", () => {
+  $("gallery").hidden = true;
+  galleryOnly = null;
+});
 
 // ----- 重新整理 -----
 // 用 ?. ：瀏覽器若還快取著舊版 index.html（沒有這顆按鈕），也不會讓整支程式出錯

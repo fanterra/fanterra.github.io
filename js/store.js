@@ -35,9 +35,20 @@ async function createRemoteStore() {
     };
 
   let user = toUser((await sb.auth.getSession()).data.session?.user);
+  // 管理員可以刪除任何照片。is_admin() 只回答「目前登入的這個人」是不是管理員，
+  // 別人查不到誰是管理員。
+  let isAdmin = false;
+  const checkAdmin = async () => {
+    if (!user) return (isAdmin = false);
+    const { data, error } = await sb.rpc("is_admin");
+    isAdmin = !error && data === true;
+  };
+  await checkAdmin();
   const listeners = new Set();
   sb.auth.onAuthStateChange((_event, session) => {
+    const prev = user?.id;
     user = toUser(session?.user);
+    if (user?.id !== prev) setTimeout(checkAdmin, 0); // 不能在這個回呼裡直接 await Supabase
     listeners.forEach((cb) => cb(user));
   });
 
@@ -78,7 +89,7 @@ async function createRemoteStore() {
       return toPhoto(data);
     },
     canDelete(photo) {
-      return !!user && photo.userId === user.id;
+      return !!user && (photo.userId === user.id || isAdmin);
     },
     async remove(photo) {
       const { error } = await sb.from("photos").delete().eq("id", photo.id);
