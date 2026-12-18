@@ -1,0 +1,685 @@
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { createStore } from "./store.js";
+import { compressImage, readGps } from "./image.js";
+import { subsolarPoint } from "./sun.js";
+
+const R = 1;
+const $ = (id) => document.getElementById(id);
+
+// ---------- 座標 ----------
+// 與 three.js SphereGeometry 的 UV 對齊（等距長方投影貼圖，經度 -180 在貼圖左邊）
+function latLonToVec(lat, lon, r = R) {
+  const phi = (lon + 180) * THREE.MathUtils.DEG2RAD;
+  const theta = (90 - lat) * THREE.MathUtils.DEG2RAD;
+  return new THREE.Vector3(-Math.sin(theta) * Math.cos(phi), Math.cos(theta), Math.sin(theta) * Math.sin(phi)).multiplyScalar(r);
+}
+function vecToLatLon(v) {
+  const n = v.clone().normalize();
+  const lat = 90 - Math.acos(THREE.MathUtils.clamp(n.y, -1, 1)) * THREE.MathUtils.RAD2DEG;
+  let lon = Math.atan2(n.z, -n.x) * THREE.MathUtils.RAD2DEG - 180;
+  lon = ((lon + 540) % 360) - 180;
+  return { lat, lon };
+}
+const round2 = (x) => Math.round(x * 100) / 100;
+const fmtLatLon = ({ lat, lon }) =>
+  `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"}, ${Math.abs(lon).toFixed(2)}°${lon >= 0 ? "E" : "W"}`;
+
+// ---------- 場景 ----------
+const canvas = $("globe");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.AgXToneMapping;
+renderer.toneMappingExposure = 1.15;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x010207);
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.01, 200);
+
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.enablePan = false;
+controls.minDistance = 1.12;
+controls.maxDistance = 7;
+controls.zoomSpeed = 0.8;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.25;
+
+// 真實太陽方向（每秒更新）
+const sunDir = new THREE.Vector3(1, 0, 0);
+function updateSun() {
+  const s = subsolarPoint(new Date());
+  sunDir.copy(latLonToVec(s.lat, s.lon, 1));
+  return s;
+}
+const sun0 = updateSun();
+// 一開始看向下午的半球，晨昏線跟夜晚燈火都看得到
+camera.position.copy(latLonToVec(18, sun0.lon - 55, 3.4));
+camera.lookAt(0, 0, 0);
+
+// ---------- 貼圖 ----------
+const manager = new THREE.LoadingManager();
+manager.onProgress = (_url, loaded, total) => ($("loading-pct").textContent = `${Math.round((loaded / total) * 100)}%`);
+const loadedAll = new Promise((resolve, reject) => {
+  manager.onLoad = resolve;
+  manager.onError = (url) => reject(new Error("貼圖載入失敗：" + url));
+});
+const loader = new THREE.TextureLoader(manager);
+const aniso = renderer.capabilities.getMaxAnisotropy();
+function tex(file, srgb) {
+  const t = loader.load(`textures/${file}`);
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.anisotropy = aniso;
+  return t;
+}
+const dayMap = tex("day.jpg", true);
+const nightMap = tex("night.jpg", true);
+const oceanMap = tex("ocean.jpg", false);
+const cloudMap = tex("clouds.jpg", false);
+
+// ---------- 地球 ----------
+const sharedVert = /* glsl */ `
+  varying vec2 vUv; varying vec3 vN; varying vec3 vP;
+  void main() {
+    vUv = uv;
+    vN = normalize(mat3(modelMatrix) * normal);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vP = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }`;
+
+const earth = new THREE.Mesh(
+  new THREE.SphereGeometry(R, 256, 128),
+  new THREE.ShaderMaterial({
+    uniforms: { dayMap: { value: dayMap }, nightMap: { value: nightMap }, oceanMap: { value: oceanMap }, sunDir: { value: sunDir } },
+    vertexShader: sharedVert,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D dayMap, nightMap, oceanMap; uniform vec3 sunDir;
+      varying vec2 vUv; varying vec3 vN; varying vec3 vP;
+      void main() {
+        vec3 n = normalize(vN);
+        vec3 v = normalize(cameraPosition - vP);
+        float mu = dot(n, sunDir);
+
+        vec3 day = texture2D(dayMap, vUv).rgb;
+        float ocean = texture2D(oceanMap, vUv).r;
+        vec3 albedo = mix(day * vec3(1.05, 1.03, 1.0), day * vec3(0.62, 0.84, 1.0), ocean);
+        float twilight = 1.0 - smoothstep(0.0, 0.32, mu);
+        albedo *= mix(vec3(1.0), vec3(1.36, 0.64, 0.39), twilight * 0.85);
+
+        float diffuse = max(mu, 0.0) * 0.92 + smoothstep(-0.08, 0.12, mu) * 0.08;
+        vec3 col = albedo * (diffuse * 2.1 + 0.006);
+
+        // 海面反光
+        vec3 h = normalize(sunDir + v);
+        float spec = pow(max(dot(n, h), 0.0), 60.0) * ocean * smoothstep(0.0, 0.12, mu);
+        col += vec3(1.0, 0.92, 0.80) * spec * 0.75;
+
+        // 夜晚城市燈火：太陽下山後才亮
+        float dark = 1.0 - smoothstep(-0.16, -0.015, mu);
+        float city = max(texture2D(nightMap, vUv).r - 0.01, 0.0);
+        col += city * vec3(2.4, 1.25, 0.42) * dark;
+        col += vec3(0.002, 0.005, 0.014);
+
+        // 邊緣大氣
+        float fres = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+        col += fres * vec3(0.22, 0.52, 1.0) * smoothstep(-0.25, 0.5, mu) * 0.7;
+
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  })
+);
+scene.add(earth);
+
+// 雲：白天有一層淡淡的雲；晚上幾乎透明，讓城市燈火透出來
+const clouds = new THREE.Mesh(
+  new THREE.SphereGeometry(R * 1.006, 192, 96),
+  new THREE.ShaderMaterial({
+    uniforms: { cloudMap: { value: cloudMap }, sunDir: { value: sunDir } },
+    vertexShader: sharedVert,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D cloudMap; uniform vec3 sunDir;
+      varying vec2 vUv; varying vec3 vN; varying vec3 vP;
+      void main() {
+        vec3 n = normalize(vN);
+        float mu = dot(n, sunDir);
+        float d = texture2D(cloudMap, vUv).r;
+        float daylight = smoothstep(-0.12, 0.15, mu);
+        float alpha = smoothstep(0.12, 0.85, d) * mix(0.08, 0.72, daylight);
+        float lit = max(mu, 0.0) * 0.9 + smoothstep(-0.1, 0.1, mu) * 0.1;
+        vec3 col = vec3(0.88, 0.93, 1.0) * (lit * 2.0 + 0.01);
+        col *= mix(vec3(1.0), vec3(1.3, 0.72, 0.48), (1.0 - smoothstep(0.0, 0.3, mu)) * 0.8);
+        gl_FragColor = vec4(col, alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+    transparent: true,
+    depthWrite: false,
+  })
+);
+scene.add(clouds);
+
+// 大氣光暈：依視線離地心最近的高度做指數衰減（跟 Blender 版本同樣的想法）
+const ATMO = 1.1;
+const atmosphere = new THREE.Mesh(
+  new THREE.SphereGeometry(R * ATMO, 128, 64),
+  new THREE.ShaderMaterial({
+    uniforms: { sunDir: { value: sunDir } },
+    vertexShader: /* glsl */ `
+      varying vec3 vP;
+      void main() {
+        vP = (modelMatrix * vec4(position, 1.0)).xyz;
+        gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec3 sunDir; varying vec3 vP;
+      void main() {
+        vec3 ray = normalize(vP - cameraPosition);
+        vec3 closest = cameraPosition - ray * dot(cameraPosition, ray); // 視線上最接近地心的點
+        float b = length(closest);
+        float glow = exp(-(b - 1.0) * 42.0) * (1.0 - smoothstep(1.03, ${ATMO.toFixed(2)}, b));
+        float mu = dot(closest / b, sunDir);
+        vec3 col = vec3(0.28, 0.6, 1.0) * smoothstep(-0.3, 0.4, mu)
+                 + vec3(1.0, 0.45, 0.15) * (1.0 - smoothstep(0.0, 0.22, abs(mu + 0.04))) * 0.5;
+        gl_FragColor = vec4(col * glow * 1.6, 1.0);
+      }`,
+    side: THREE.BackSide,
+    blending: THREE.AdditiveBlending,
+    transparent: true,
+    depthWrite: false,
+  })
+);
+scene.add(atmosphere);
+
+// 星空
+{
+  const N = 5000, pos = new Float32Array(N * 3), col = new Float32Array(N * 3);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < N; i++) {
+    v.randomDirection().multiplyScalar(80);
+    pos.set([v.x, v.y, v.z], i * 3);
+    const b = Math.pow(Math.random(), 3) * 0.9 + 0.1;
+    const warm = Math.random();
+    col.set([b * (0.85 + warm * 0.15), b * 0.9, b * (1.0 - warm * 0.15)], i * 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  scene.add(new THREE.Points(g, new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true, toneMapped: false })));
+}
+
+// ---------- 標記 ----------
+const markerRoot = new THREE.Group();
+scene.add(markerRoot);
+const pinGeo = new THREE.CylinderGeometry(0.0018, 0.0018, 0.032, 6).translate(0, 0.016, 0);
+const headGeo = new THREE.SphereGeometry(0.0105, 20, 14).translate(0, 0.034, 0);
+const hitGeo = new THREE.SphereGeometry(0.03, 8, 6).translate(0, 0.026, 0);
+const pinMat = new THREE.MeshBasicMaterial({ color: 0xffd59a, toneMapped: false });
+const headMat = new THREE.MeshBasicMaterial({ color: 0xffb547, toneMapped: false });
+const hoverMat = new THREE.MeshBasicMaterial({ color: 0xfff1c9, toneMapped: false });
+const hitMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
+const UP = new THREE.Vector3(0, 1, 0);
+const markers = new Map(); // id -> group
+const hitTargets = [];
+
+function orient(obj, lat, lon) {
+  const n = latLonToVec(lat, lon, 1);
+  obj.position.copy(n).multiplyScalar(R);
+  obj.quaternion.setFromUnitVectors(UP, n);
+}
+
+function addMarker(photo, pop = false) {
+  if (markers.has(photo.id)) return;
+  const g = new THREE.Group();
+  orient(g, photo.lat, photo.lon);
+  const head = new THREE.Mesh(headGeo, headMat);
+  const hit = new THREE.Mesh(hitGeo, hitMat);
+  hit.userData.photo = photo;
+  hit.userData.head = head;
+  g.add(new THREE.Mesh(pinGeo, pinMat), head, hit);
+  g.userData.pop = pop ? 0 : 1;
+  g.userData.hit = hit;
+  markerRoot.add(g);
+  markers.set(photo.id, g);
+  hitTargets.push(hit);
+}
+function removeMarker(id) {
+  const g = markers.get(id);
+  if (!g) return;
+  markerRoot.remove(g);
+  markers.delete(id);
+  hitTargets.splice(hitTargets.indexOf(g.userData.hit), 1);
+  if (hovered === g.userData.hit) hovered = null;
+}
+
+// 「我的位置」標記（藍色脈衝）
+const me = new THREE.Group();
+me.visible = false;
+{
+  const dot = new THREE.Mesh(new THREE.CircleGeometry(0.008, 24).rotateX(-Math.PI / 2).translate(0, 0.002, 0),
+    new THREE.MeshBasicMaterial({ color: 0x5fd0ff, toneMapped: false }));
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.011, 0.014, 32).rotateX(-Math.PI / 2).translate(0, 0.002, 0),
+    new THREE.MeshBasicMaterial({ color: 0x5fd0ff, transparent: true, toneMapped: false, side: THREE.DoubleSide }));
+  me.add(dot, ring);
+  me.userData.ring = ring;
+}
+scene.add(me);
+function placeMe({ lat, lon }) {
+  orient(me, lat, lon);
+  me.visible = true;
+}
+
+// 選位置時的暫時標記
+const pickMarker = new THREE.Group();
+pickMarker.add(new THREE.Mesh(pinGeo, new THREE.MeshBasicMaterial({ color: 0xbfefff, toneMapped: false })),
+  new THREE.Mesh(headGeo, new THREE.MeshBasicMaterial({ color: 0x5fd0ff, toneMapped: false })));
+pickMarker.visible = false;
+scene.add(pickMarker);
+function placePick({ lat, lon }) {
+  orient(pickMarker, lat, lon);
+  pickMarker.visible = true;
+}
+
+// ---------- 鏡頭飛行 ----------
+let fly = null;
+function flyTo({ lat, lon }, dist) {
+  const fromDir = camera.position.clone().normalize();
+  fly = {
+    fromDir,
+    q: new THREE.Quaternion().setFromUnitVectors(fromDir, latLonToVec(lat, lon, 1)),
+    fromDist: camera.position.length(),
+    toDist: dist ?? Math.min(camera.position.length(), 2.2),
+    t: 0,
+  };
+  controls.autoRotate = false;
+}
+controls.addEventListener("start", () => {
+  fly = null;
+  controls.autoRotate = false;
+});
+
+// ---------- 點擊 / 滑鼠 ----------
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+function hitTest(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  return raycaster.intersectObjects([earth, ...hitTargets], false)[0] || null;
+}
+
+let picking = false;
+let down = null;
+canvas.addEventListener("pointerdown", (e) => (down = { x: e.clientX, y: e.clientY }));
+canvas.addEventListener("pointerup", (e) => {
+  if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return;
+  down = null;
+  const hit = hitTest(e.clientX, e.clientY);
+  if (picking) {
+    if (hit && hit.object === earth) finishPick(vecToLatLon(hit.point));
+    return;
+  }
+  if (hit?.object.userData.photo) openViewer(hit.object.userData.photo);
+});
+
+let hovered = null;
+let pendingMove = null;
+canvas.addEventListener("pointermove", (e) => {
+  if (e.pointerType === "mouse") pendingMove = e;
+});
+function updateHover() {
+  if (!pendingMove) return;
+  const hit = hitTest(pendingMove.clientX, pendingMove.clientY);
+  pendingMove = null;
+  const h = hit?.object.userData.photo ? hit.object : null;
+  if (h !== hovered) {
+    if (hovered) hovered.userData.head.material = headMat;
+    hovered = h;
+    if (hovered) hovered.userData.head.material = hoverMat;
+  }
+  canvas.style.cursor = hovered ? "pointer" : picking ? "crosshair" : "grab";
+}
+
+// ---------- 主迴圈 ----------
+const clock = new THREE.Clock();
+let sunTimer = 0;
+function frame() {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  const t = clock.elapsedTime;
+
+  sunTimer += dt;
+  if (sunTimer > 1) { sunTimer = 0; updateSun(); }
+
+  if (fly) {
+    fly.t = Math.min(1, fly.t + dt / 1.6);
+    const k = fly.t < 0.5 ? 4 * fly.t ** 3 : 1 - (-2 * fly.t + 2) ** 3 / 2;
+    const q = new THREE.Quaternion().slerp(fly.q, k);
+    const dist = THREE.MathUtils.lerp(fly.fromDist, fly.toDist, k);
+    camera.position.copy(fly.fromDir).applyQuaternion(q).multiplyScalar(dist);
+    camera.lookAt(0, 0, 0);
+    if (fly.t >= 1) fly = null;
+  }
+
+  const dist = camera.position.length();
+  controls.rotateSpeed = THREE.MathUtils.clamp((dist - R) * 0.45, 0.06, 1);
+  controls.update();
+
+  // 標記大小跟著縮放，在螢幕上維持差不多大
+  const s = THREE.MathUtils.clamp((dist - R) * 0.6, 0.05, 1.5);
+  for (const g of markerRoot.children) {
+    if (g.userData.pop < 1) g.userData.pop = Math.min(1, g.userData.pop + dt * 2.5);
+    const p = g.userData.pop;
+    g.scale.setScalar(s * p * (p < 1 ? 1 + Math.sin(p * Math.PI) * 0.8 : 1));
+  }
+  pickMarker.scale.setScalar(s);
+  if (me.visible) {
+    me.scale.setScalar(s);
+    const ph = (t * 0.8) % 1;
+    me.userData.ring.scale.setScalar(1 + ph * 1.8);
+    me.userData.ring.material.opacity = 1 - ph;
+  }
+  clouds.rotation.y += dt * 0.0035;
+
+  updateHover();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+addEventListener("resize", () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ---------- UI ----------
+let store = null;
+let photos = [];
+
+let toastTimer;
+function toast(msg, ms = 3200) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.hidden = true), ms);
+}
+
+function getPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error("這個瀏覽器不支援定位"));
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lon: p.coords.longitude }),
+      (err) => reject(new Error(err.code === 1 ? "你拒絕了定位權限，可以在網址列旁邊重新允許" : "無法取得位置，請稍後再試")),
+      { enableHighAccuracy: false, timeout: 12000, maximumAge: 300000 }
+    );
+  });
+}
+
+$("btn-locate").addEventListener("click", async () => {
+  const btn = $("btn-locate");
+  btn.disabled = true;
+  try {
+    const loc = await getPosition();
+    placeMe(loc);
+    flyTo(loc, 1.7);
+    toast(`你在 ${fmtLatLon(loc)} 附近`);
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+for (const d of document.querySelectorAll("dialog")) {
+  d.addEventListener("click", (e) => { if (e.target === d) d.close(); }); // 點背景關閉
+  d.querySelector("[data-close-dialog]")?.addEventListener("click", () => d.close());
+}
+
+// ----- 帳號（Google 登入） -----
+function renderAccount() {
+  if (!store?.requiresLogin) return;
+  $("account").hidden = false;
+  const u = store.user;
+  $("btn-signin").hidden = !!u;
+  $("me-chip").hidden = !u;
+  if (u) {
+    $("me-name").textContent = u.name;
+    $("me-avatar").src = u.avatar || "favicon.svg";
+  }
+}
+async function signIn() {
+  try {
+    await store.signIn(); // 會跳轉到 Google
+  } catch (e) {
+    toast("登入失敗：" + (e.message || e), 6000);
+  }
+}
+$("btn-signin").addEventListener("click", signIn);
+$("login-google").addEventListener("click", signIn);
+$("btn-signout").addEventListener("click", async () => {
+  await store.signOut();
+  toast("已登出");
+});
+
+// ----- 相片檢視 -----
+const viewer = $("viewer");
+let viewing = null;
+function openViewer(photo) {
+  viewing = photo;
+  $("viewer-img").src = photo.url;
+  $("viewer-caption").textContent = photo.caption || "（沒有說明）";
+  $("viewer-author").textContent = photo.author || "匿名";
+  $("viewer-avatar").hidden = !photo.avatar;
+  if (photo.avatar) $("viewer-avatar").src = photo.avatar;
+  $("viewer-date").textContent = new Date(photo.createdAt).toLocaleString("zh-TW", { dateStyle: "medium", timeStyle: "short" });
+  $("viewer-loc").textContent = fmtLatLon(photo);
+  $("viewer-delete").hidden = !store?.canDelete(photo);
+  viewer.showModal();
+}
+$("viewer-delete").addEventListener("click", async () => {
+  if (!viewing || !confirm("確定要刪除這張照片嗎？")) return;
+  try {
+    await store.remove(viewing);
+    removePhoto(viewing.id);
+    viewer.close();
+    toast("已刪除");
+  } catch (e) {
+    toast("刪除失敗：" + (e.message || e), 6000);
+  }
+});
+
+// ----- 照片列表 -----
+function renderGallery() {
+  $("photo-count").textContent = photos.length;
+  $("gallery-empty").hidden = photos.length > 0;
+  $("gallery-list").replaceChildren(
+    ...photos.slice(0, 100).map((p) => {
+      const li = document.createElement("li");
+      const b = document.createElement("button");
+      const img = document.createElement("img");
+      img.src = p.url;
+      img.loading = "lazy";
+      img.alt = "";
+      const box = document.createElement("div");
+      box.className = "g-text";
+      const c = document.createElement("p");
+      c.className = "g-caption";
+      c.textContent = p.caption || "（沒有說明）";
+      const m = document.createElement("p");
+      m.className = "g-meta";
+      m.textContent = `${p.author || "匿名"} · ${new Date(p.createdAt).toLocaleDateString("zh-TW")}`;
+      box.append(c, m);
+      b.append(img, box);
+      b.addEventListener("click", () => {
+        flyTo(p, 1.6);
+        if (matchMedia("(max-width: 600px)").matches) $("gallery").hidden = true;
+        setTimeout(() => openViewer(p), 1500);
+      });
+      li.append(b);
+      return li;
+    })
+  );
+}
+function addPhoto(p, pop) {
+  if (photos.some((x) => x.id === p.id)) return;
+  photos.push(p);
+  photos.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  addMarker(p, pop);
+  renderGallery();
+}
+function removePhoto(id) {
+  photos = photos.filter((p) => p.id !== id);
+  removeMarker(id);
+  renderGallery();
+}
+$("btn-gallery").addEventListener("click", () => ($("gallery").hidden = !$("gallery").hidden));
+document.querySelector("[data-close='gallery']").addEventListener("click", () => ($("gallery").hidden = true));
+
+// ----- 上傳 -----
+const dialog = $("upload-dialog");
+let file = null;
+let loc = null;
+
+function setLoc(l, source) {
+  loc = l ? { lat: round2(l.lat), lon: round2(l.lon) } : null;
+  const el = $("loc-text");
+  el.textContent = loc ? `${fmtLatLon(loc)}（${source}）` : "尚未選擇位置";
+  el.classList.toggle("ok", !!loc);
+  if (loc) placePick(loc);
+  else pickMarker.visible = false;
+}
+
+function resetUpload() {
+  file = null;
+  setLoc(null);
+  const prev = $("preview");
+  if (prev.src) URL.revokeObjectURL(prev.src);
+  prev.hidden = true;
+  prev.removeAttribute("src");
+  $("dropzone-text").hidden = false;
+  $("caption").value = "";
+  $("file-input").value = "";
+  $("upload-error").hidden = true;
+}
+
+$("btn-upload").addEventListener("click", () => {
+  if (!store) return toast("還在載入，請稍等一下");
+  if (store.requiresLogin && !store.user) return $("login-dialog").showModal();
+  $("author").value = localStorage.getItem("fanterra.author") ?? store.user?.name ?? "";
+  dialog.showModal();
+});
+dialog.addEventListener("close", () => { if (!picking) pickMarker.visible = false; });
+
+async function chooseFile(f) {
+  if (!f || !f.type.startsWith("image/")) return toast("請選擇圖片檔");
+  file = f;
+  const prev = $("preview");
+  if (prev.src) URL.revokeObjectURL(prev.src);
+  prev.src = URL.createObjectURL(f);
+  prev.hidden = false;
+  $("dropzone-text").hidden = true;
+  const gps = await readGps(f);
+  if (gps) setLoc(gps, "照片內的 GPS");
+}
+$("file-input").addEventListener("change", (e) => chooseFile(e.target.files[0]));
+const dz = $("dropzone");
+dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("drag"); });
+dz.addEventListener("dragleave", () => dz.classList.remove("drag"));
+dz.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dz.classList.remove("drag");
+  chooseFile(e.dataTransfer.files[0]);
+});
+
+$("loc-gps").addEventListener("click", async () => {
+  try {
+    const l = await getPosition();
+    setLoc(l, "目前位置");
+    placeMe(l);
+  } catch (e) {
+    toast(e.message);
+  }
+});
+
+$("loc-pick").addEventListener("click", () => {
+  picking = true;
+  dialog.close();
+  document.body.classList.add("picking");
+  $("pick-hint").hidden = false;
+});
+function endPick() {
+  picking = false;
+  document.body.classList.remove("picking");
+  $("pick-hint").hidden = true;
+  dialog.showModal();
+}
+function finishPick(l) {
+  setLoc(l, "在地球上點選");
+  endPick();
+}
+$("pick-cancel").addEventListener("click", endPick);
+addEventListener("keydown", (e) => { if (e.key === "Escape" && picking) endPick(); });
+
+$("upload-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = $("upload-error");
+  err.hidden = true;
+  if (!file) { err.textContent = "請先選擇一張照片"; err.hidden = false; return; }
+  if (!loc) { err.textContent = "請選擇照片的位置"; err.hidden = false; return; }
+  const btn = $("upload-submit");
+  btn.disabled = true;
+  btn.textContent = "壓縮中…";
+  try {
+    const blob = await compressImage(file, store.shared ? {} : { maxEdge: 1280, quality: 0.8 }); // 示範模式空間很小
+    btn.textContent = "上傳中…";
+    const author = $("author").value.trim().slice(0, 40);
+    localStorage.setItem("fanterra.author", author);
+    const photo = await store.add({ blob, lat: loc.lat, lon: loc.lon, caption: $("caption").value.trim().slice(0, 280), author });
+    addPhoto(photo, true);
+    const at = { ...loc };
+    dialog.close();
+    resetUpload();
+    flyTo(at, 1.7);
+    toast(store.shared ? "上傳成功，大家都看得到了！" : "已加到地球上（示範模式：只有你看得到）");
+  } catch (e2) {
+    console.error(e2);
+    err.textContent = "上傳失敗：" + (e2.message || e2);
+    err.hidden = false;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "上傳到地球";
+  }
+});
+
+// ---------- 啟動 ----------
+requestAnimationFrame(frame);
+(async () => {
+  try {
+    await loadedAll;
+  } catch (e) {
+    toast(e.message, 8000);
+  }
+  $("loading").classList.add("done");
+  try {
+    store = await createStore();
+    if (!store.shared) {
+      const b = $("mode-banner");
+      b.textContent = "示範模式：照片只存在這台裝置";
+      b.title = "在 config.js 設定 Supabase 後，大家就能互相看到照片";
+      b.hidden = false;
+    }
+    // Google 登入回來時網址會帶 ?code=…，處理完就清掉
+    if (new URLSearchParams(location.search).has("code")) history.replaceState(null, "", location.pathname);
+    store.onAuthChange(() => renderAccount());
+    renderAccount();
+    (await store.list()).forEach((p) => addPhoto(p, false));
+    store.subscribe({ onInsert: (p) => addPhoto(p, true), onDelete: (id) => removePhoto(id) });
+  } catch (e) {
+    console.error(e);
+    toast("讀取照片失敗：" + (e.message || e), 8000);
+  }
+})();

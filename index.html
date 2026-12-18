@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Fanterra · 照片地球</title>
+  <meta name="description" content="在 3D 地球上分享照片：旋轉地球、定位自己、上傳照片留下標記。">
+  <meta name="theme-color" content="#02040a">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <!-- 圖示（向量，任何解析度都清楚） -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-photos" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="5" width="15" height="13" rx="2.5"/>
+        <path d="M7 3h11.5A2.5 2.5 0 0 1 21 5.5V15"/>
+        <circle cx="8.2" cy="9.6" r="1.4"/>
+        <path d="m3.5 16 4.2-3.8a1.6 1.6 0 0 1 2.2 0l1.6 1.5 2.6-2.4a1.6 1.6 0 0 1 2.2 0L18 13"/>
+      </symbol>
+      <symbol id="i-locate" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <circle cx="12" cy="12" r="6.5"/>
+        <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>
+        <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>
+      </symbol>
+      <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 16V4.5M7 9.2l5-4.7 5 4.7"/>
+        <path d="M4.5 14.5v3A2.5 2.5 0 0 0 7 20h10a2.5 2.5 0 0 0 2.5-2.5v-3"/>
+      </symbol>
+      <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>
+      </symbol>
+      <symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+        <path d="M12 21.2s-6.8-6.1-6.8-11.3a6.8 6.8 0 0 1 13.6 0c0 5.2-6.8 11.3-6.8 11.3Z"/>
+        <circle cx="12" cy="9.9" r="2.5"/>
+      </symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M3 12h18M12 3c2.6 2.5 3.9 5.5 3.9 9s-1.3 6.5-3.9 9c-2.6-2.5-3.9-5.5-3.9-9S9.4 5.5 12 3Z"/>
+      </symbol>
+      <symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4" width="18" height="16" rx="3"/>
+        <circle cx="8.5" cy="9.5" r="1.8"/>
+        <path d="m3.5 17.5 5-4.6a1.8 1.8 0 0 1 2.4 0l2.1 1.9 3.2-3a1.8 1.8 0 0 1 2.4 0l2.9 2.7"/>
+      </symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l.8 12a1.8 1.8 0 0 0 1.8 1.6h5.8a1.8 1.8 0 0 0 1.8-1.6l.8-12M10.2 11v5.5M13.8 11v5.5"/>
+      </symbol>
+      <symbol id="i-logout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M14 4.5H7A2.5 2.5 0 0 0 4.5 7v10A2.5 2.5 0 0 0 7 19.5h7M10.5 12H20M16.5 8.3 20.2 12l-3.7 3.7"/>
+      </symbol>
+      <symbol id="i-google" viewBox="0 0 48 48">
+        <path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.6-.4-3.9z"/>
+        <path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/>
+        <path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/>
+        <path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/>
+      </symbol>
+    </defs>
+  </svg>
+
+  <canvas id="globe" aria-label="可拖曳旋轉的 3D 地球"></canvas>
+
+  <div id="loading">
+    <div class="spinner"></div>
+    <p>地球載入中… <span id="loading-pct">0%</span></p>
+  </div>
+
+  <header class="brand">
+    <h1><img src="favicon.svg" alt="" class="logo">Fanterra</h1>
+    <p>拖曳旋轉 · 滾輪/雙指縮放 · 點標記看照片</p>
+  </header>
+
+  <div id="account" class="account" hidden>
+    <button id="btn-signin" class="btn small google-btn"><svg class="ic"><use href="#i-google"/></svg>用 Google 登入</button>
+    <div id="me-chip" class="me-chip" hidden>
+      <img id="me-avatar" alt="" referrerpolicy="no-referrer">
+      <span id="me-name"></span>
+      <button id="btn-signout" class="icon-btn" title="登出" aria-label="登出"><svg class="ic"><use href="#i-logout"/></svg></button>
+    </div>
+  </div>
+
+  <div id="mode-banner" class="banner" hidden></div>
+
+  <nav class="actions">
+    <button id="btn-gallery" class="btn" title="最新照片"><svg class="ic"><use href="#i-photos"/></svg><span>照片</span><b id="photo-count">0</b></button>
+    <button id="btn-locate" class="btn" title="定位我的位置"><svg class="ic"><use href="#i-locate"/></svg><span>定位我</span></button>
+    <button id="btn-upload" class="btn primary" title="上傳照片"><svg class="ic"><use href="#i-upload"/></svg><span>上傳照片</span></button>
+  </nav>
+
+  <aside id="gallery" class="panel" hidden>
+    <div class="panel-head">
+      <h2>最新照片</h2>
+      <button class="icon-btn" data-close="gallery" aria-label="關閉"><svg class="ic"><use href="#i-close"/></svg></button>
+    </div>
+    <ul id="gallery-list"></ul>
+    <p id="gallery-empty" class="muted">還沒有照片，來上傳第一張吧！</p>
+  </aside>
+
+  <div id="pick-hint" class="pick-hint" hidden>
+    <svg class="ic"><use href="#i-pin"/></svg>
+    <span>點地球選擇照片位置</span>
+    <button id="pick-cancel" class="btn small">取消</button>
+  </div>
+
+  <dialog id="upload-dialog">
+    <form id="upload-form" method="dialog">
+      <div class="panel-head">
+        <h2>上傳照片</h2>
+        <button type="button" class="icon-btn" data-close-dialog aria-label="關閉"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+
+      <label class="dropzone" id="dropzone">
+        <input type="file" id="file-input" accept="image/*" hidden>
+        <img id="preview" alt="" hidden>
+        <span id="dropzone-text"><svg class="ic big"><use href="#i-image"/></svg><br>點這裡選擇照片<br><small>或把照片拖進來</small></span>
+      </label>
+
+      <fieldset>
+        <legend>位置</legend>
+        <p id="loc-text" class="loc-text muted">尚未選擇位置</p>
+        <div class="row">
+          <button type="button" id="loc-gps" class="btn small"><svg class="ic"><use href="#i-locate"/></svg>用我目前的位置</button>
+          <button type="button" id="loc-pick" class="btn small"><svg class="ic"><use href="#i-globe"/></svg>在地球上點選</button>
+        </div>
+        <p class="muted tiny">為了保護隱私，座標會四捨五入到約 1 公里。</p>
+      </fieldset>
+
+      <label class="field">說明
+        <textarea id="caption" maxlength="280" rows="3" placeholder="這張照片的故事…"></textarea>
+      </label>
+      <label class="field">顯示名稱（可以改，不一定要用本名）
+        <input id="author" maxlength="40" placeholder="匿名">
+      </label>
+
+      <p id="upload-error" class="error" hidden></p>
+      <button type="submit" id="upload-submit" class="btn primary wide">上傳到地球</button>
+    </form>
+  </dialog>
+
+  <dialog id="login-dialog">
+    <div class="panel-head">
+      <h2>登入後才能上傳</h2>
+      <button type="button" class="icon-btn" data-close-dialog aria-label="關閉"><svg class="ic"><use href="#i-close"/></svg></button>
+    </div>
+    <p class="muted">用 Google 帳號登入，就能把照片放到地球上。不用登入也可以看大家的照片。</p>
+    <button id="login-google" class="btn wide google-btn big"><svg class="ic"><use href="#i-google"/></svg>用 Google 帳號登入</button>
+  </dialog>
+
+  <dialog id="viewer">
+    <div class="viewer-body">
+      <button type="button" class="icon-btn viewer-close" data-close-dialog aria-label="關閉"><svg class="ic"><use href="#i-close"/></svg></button>
+      <img id="viewer-img" alt="">
+      <div class="viewer-meta">
+        <p id="viewer-caption"></p>
+        <p class="muted author-line"><img id="viewer-avatar" alt="" referrerpolicy="no-referrer" hidden><span id="viewer-author"></span> · <span id="viewer-date"></span></p>
+        <div class="viewer-foot">
+          <p class="muted tiny" id="viewer-loc"></p>
+          <button type="button" id="viewer-delete" class="btn small danger" hidden><svg class="ic"><use href="#i-trash"/></svg>刪除這張</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <footer class="credits">
+    地球貼圖：<a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener">Solar System Scope</a>（<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>）· 日夜依照真實時間
+  </footer>
+</body>
+</html>

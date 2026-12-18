@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <radialGradient id="sea" cx="38%" cy="34%" r="72%">
+      <stop offset="0" stop-color="#6fc3ff"/>
+      <stop offset=".55" stop-color="#1f6fc4"/>
+      <stop offset="1" stop-color="#0a2a5c"/>
+    </radialGradient>
+    <linearGradient id="night" x1="0" y1="0" x2="1" y2="0">
+      <stop offset=".45" stop-color="#000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#020611" stop-opacity=".78"/>
+    </linearGradient>
+    <clipPath id="disc"><circle cx="30" cy="34" r="24"/></clipPath>
+  </defs>
+  <circle cx="30" cy="34" r="27" fill="#5fd0ff" opacity=".18"/>
+  <circle cx="30" cy="34" r="24" fill="url(#sea)"/>
+  <g clip-path="url(#disc)" fill="#7fbf6a">
+    <path d="M13 22c4-3 9-3 12 0s1 6-2 8-3 6-7 6-6-4-7-7 1-5 4-7z"/>
+    <path d="M30 38c3-2 8-1 10 2s0 8-3 11-7 2-8-2 -2-9 1-11z"/>
+    <path d="M36 17c3-1 7 0 9 3s-1 4-4 4-7-4-5-7z"/>
+  </g>
+  <circle cx="30" cy="34" r="24" fill="url(#night)"/>
+  <g clip-path="url(#disc)" fill="#ffcf7a">
+    <circle cx="48" cy="38" r=".9"/><circle cx="45" cy="44" r=".7"/><circle cx="50" cy="30" r=".7"/>
+  </g>
+  <path d="M46 4.5c-4.4 0-8 3.5-8 7.9 0 5.8 8 13.1 8 13.1s8-7.3 8-13.1c0-4.4-3.6-7.9-8-7.9z" fill="#ffb547" stroke="#1a1205" stroke-width="1.6"/>
+  <circle cx="46" cy="12.4" r="3" fill="#1a1205"/>
+</svg>
