@@ -71,6 +71,10 @@
       <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M4.5 7h15M9.5 7V4.8h5V7M6.5 7l.8 12a1.8 1.8 0 0 0 1.8 1.6h5.8a1.8 1.8 0 0 0 1.8-1.6l.8-12M10.2 11v5.5M13.8 11v5.5"/>
       </symbol>
+      <symbol id="i-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="17.5" cy="5.5" r="2.5"/><circle cx="6.5" cy="12" r="2.5"/><circle cx="17.5" cy="18.5" r="2.5"/>
+        <path d="m8.7 10.7 6.6-3.9M8.7 13.3l6.6 3.9"/>
+      </symbol>
       <symbol id="i-logout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M14 4.5H7A2.5 2.5 0 0 0 4.5 7v10A2.5 2.5 0 0 0 7 19.5h7M10.5 12H20M16.5 8.3 20.2 12l-3.7 3.7"/>
       </symbol>
@@ -201,7 +205,10 @@
         <p class="muted author-line"><img id="viewer-avatar" alt="" referrerpolicy="no-referrer" hidden><span id="viewer-author"></span> · <span id="viewer-date"></span></p>
         <div class="viewer-foot">
           <p class="muted tiny" id="viewer-loc"></p>
-          <button type="button" id="viewer-delete" class="btn small danger" hidden><svg class="ic"><use href="#i-trash"/></svg>刪除這張</button>
+          <div class="viewer-actions">
+            <button type="button" id="viewer-share" class="btn small"><svg class="ic"><use href="#i-share"/></svg><span id="viewer-share-label">分享</span></button>
+            <button type="button" id="viewer-delete" class="btn small danger" hidden><svg class="ic"><use href="#i-trash"/></svg>刪除這張</button>
+          </div>
         </div>
         <section class="comments" aria-label="留言">
           <h3 class="comments-title">留言<span id="comment-count"></span></h3>

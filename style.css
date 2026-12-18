@@ -77,13 +77,15 @@ a { color: var(--accent-2); }
 .panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .panel-head h2 { margin: 0; font-size: 17px; font-weight: 600; }
 #gallery-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: grid; gap: 6px; }
-#gallery-list li button {
-  width: 100%; display: flex; gap: 10px; align-items: center; text-align: left; font: inherit; color: inherit;
+#gallery-list li { display: flex; align-items: center; gap: 2px; }
+#gallery-list .g-share { flex: none; padding: 9px; }
+#gallery-list li .g-row {
+  flex: 1; min-width: 0; display: flex; gap: 10px; align-items: center; text-align: left; font: inherit; color: inherit;
   background: rgba(255,255,255,.04); border: 1px solid transparent; border-radius: 10px; padding: 6px; cursor: pointer;
   transition: background-color .15s, border-color .15s, transform .2s var(--ease-out);
 }
-#gallery-list li button:hover { border-color: var(--border); background: rgba(255,255,255,.08); }
-#gallery-list li button:active { background: rgba(255,255,255,.14); transform: scale(.98); transition-duration: .08s; }
+#gallery-list li .g-row:hover { border-color: var(--border); background: rgba(255,255,255,.08); }
+#gallery-list li .g-row:active { background: rgba(255,255,255,.14); transform: scale(.98); transition-duration: .08s; }
 #gallery-list img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; flex: none; background: #111; }
 #gallery-list .g-text { min-width: 0; }
 #gallery-list .g-caption { margin: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -202,6 +204,7 @@ legend { color: var(--muted); font-size: 13px; padding: 0 4px; }
 .comment-form input:focus { outline: 2px solid rgba(95, 208, 255, .5); border-color: transparent; }
 #comment-error { margin: 8px 0 0; }
 .viewer-foot p { margin: 0; }
+.viewer-actions { display: flex; gap: 8px; flex: none; }
 .btn.danger { color: #ff9a9a; border-color: rgba(255, 120, 120, .35); }
 .btn.danger:hover { background: rgba(255, 80, 80, .15); }
 
@@ -248,7 +251,7 @@ dialog:not([open])::backdrop { background-color: rgba(0, 0, 0, 0); backdrop-filt
   .toast[hidden] { transform: translate(-50%, 0) scale(1); }
   .pick-hint[hidden] { transform: translate(-50%, 0); }
   #gallery-list li { animation: none; }
-  .btn:active, .icon-btn:active, #gallery-list li button:active { transform: none; }
+  .btn:active, .icon-btn:active, #gallery-list li .g-row:active { transform: none; }
 }
 
 @media (max-width: 600px) {

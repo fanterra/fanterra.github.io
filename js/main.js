@@ -988,6 +988,34 @@ $("viewer-delete").addEventListener("click", async () => {
   }
 });
 
+// ----- 分享：複製照片的連結，打開連結會直接跳到那張照片 -----
+const photoLink = (p) => `${location.origin}${location.pathname}?p=${encodeURIComponent(p.id)}`;
+async function copyLink(p, labelEl) {
+  const url = photoLink(p);
+  try {
+    await navigator.clipboard.writeText(url);
+  } catch {
+    // 不能用剪貼簿 API 時：用隱藏的文字框複製（視窗打開時要放在視窗裡面才選得到）
+    const t = document.createElement("textarea");
+    t.value = url;
+    t.readOnly = true;
+    t.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+    (viewer.open ? viewer : document.body).append(t);
+    t.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch {}
+    t.remove();
+    if (!ok) return prompt("複製這個連結：", url);
+  }
+  // 照片視窗打開時，畫面底部的提示會被視窗蓋住，所以直接改按鈕上的字
+  if (labelEl) {
+    labelEl.textContent = "已複製連結";
+    clearTimeout(labelEl._t);
+    labelEl._t = setTimeout(() => (labelEl.textContent = "分享"), 1800);
+  } else toast("已複製連結");
+}
+$("viewer-share").addEventListener("click", () => viewing && copyLink(viewing, $("viewer-share-label")));
+
 // ----- 留言 -----
 let comments = [];
 let commentsFor = null;
@@ -1116,6 +1144,7 @@ function renderGallery() {
     ...list.slice(0, 100).map((p) => {
       const li = document.createElement("li");
       const b = document.createElement("button");
+      b.className = "g-row";
       const img = document.createElement("img");
       img.loading = "lazy";
       img.alt = "";
@@ -1142,7 +1171,14 @@ function renderGallery() {
         if (matchMedia("(max-width: 600px)").matches) $("gallery").hidden = true;
         setTimeout(() => openViewer(p), 1500);
       });
-      li.append(b);
+      const s = document.createElement("button");
+      s.type = "button";
+      s.className = "icon-btn g-share";
+      s.title = "複製連結";
+      s.setAttribute("aria-label", "分享");
+      s.innerHTML = '<svg class="ic"><use href="#i-share"/></svg>';
+      s.addEventListener("click", () => copyLink(p));
+      li.append(b, s);
       return li;
     })
   );
@@ -1319,6 +1355,9 @@ $("upload-form").addEventListener("submit", async (e) => {
 
 // ---------- 啟動 ----------
 requestAnimationFrame(frame);
+// 別人分享的連結（?p=照片 id）：載入後飛到那張照片並打開
+const sharedId = new URLSearchParams(location.search).get("p");
+if (sharedId) history.replaceState(null, "", location.pathname);
 (async () => {
   try {
     await loadedAll;
@@ -1339,6 +1378,13 @@ requestAnimationFrame(frame);
     store.onAuthChange(() => renderAccount());
     renderAccount();
     (await store.list()).forEach((p) => addPhoto(p, false));
+    if (sharedId) {
+      const p = photos.find((x) => x.id === sharedId);
+      if (p) {
+        flyTo(p, 1.6);
+        setTimeout(() => openViewer(p), 1500);
+      } else toast("這張照片已經被刪除了");
+    }
     store.subscribe({ onInsert: (p) => addPhoto(p, true), onDelete: (id) => removePhoto(id) });
   } catch (e) {
     console.error(e);
