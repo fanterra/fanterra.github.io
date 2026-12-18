@@ -539,6 +539,13 @@ function removePhoto(id) {
 $("btn-gallery").addEventListener("click", () => ($("gallery").hidden = !$("gallery").hidden));
 document.querySelector("[data-close='gallery']").addEventListener("click", () => ($("gallery").hidden = true));
 
+// ----- 重新整理 -----
+$("btn-refresh").addEventListener("click", () => {
+  $("btn-refresh").classList.add("spinning");
+  $("btn-refresh").disabled = true;
+  location.reload();
+});
+
 // ----- 上傳 -----
 const dialog = $("upload-dialog");
 let file = null;

@@ -59,6 +59,8 @@ a { color: var(--accent-2); }
 .btn.small { font-size: 13px; padding: 7px 12px; }
 .btn.wide { width: 100%; }
 .btn b { background: rgba(255,255,255,.12); border-radius: 999px; padding: 0 7px; font-weight: 500; }
+#btn-refresh.spinning .ic { animation: spin .7s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
 .icon-btn { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 6px; border-radius: 8px; }
 .icon-btn:hover { color: var(--text); background: rgba(255,255,255,.08); }
 
