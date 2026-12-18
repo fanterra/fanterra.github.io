@@ -102,6 +102,7 @@ const earth = new THREE.Mesh(
       dayMap: { value: dayMap }, nightMap: { value: nightMap }, oceanMap: { value: oceanMap }, sunDir: { value: sunDir },
       // 放大時的高解析影像（見下方「高解析影像」）
       detailDay: { value: null }, detailMask: { value: null },
+      detailNight: { value: null }, detailNightOn: { value: 0 }, // 夜景（城市燈火）的高解析圖磚，只在這一區有天黑的地方時下載
       detailBox: { value: new THREE.Vector4(0, 0, 1, 1) }, // 這塊影像在全球貼圖上的範圍：u 起點、v 起點、u 寬、v 高
       detailMix: { value: 0 }, detailLod: { value: 0 },
       // 這一區的整體調色（在 CPU 上比較兩張圖算出來；算不出來時 detailOk 對應的那項是 0）
@@ -113,6 +114,7 @@ const earth = new THREE.Mesh(
     fragmentShader: /* glsl */ `
       uniform sampler2D dayMap, nightMap, oceanMap; uniform vec3 sunDir;
       uniform sampler2D detailDay, detailMask; uniform vec4 detailBox; uniform float detailMix, detailLod; uniform sampler2D detailWater; uniform vec3 detailLand; uniform vec2 detailOk;
+      uniform sampler2D detailNight; uniform float detailNightOn;
       varying vec2 vUv; varying vec3 vN; varying vec3 vP;
       void main() {
         vec3 n = normalize(vN);
@@ -121,6 +123,7 @@ const earth = new THREE.Mesh(
 
         vec3 day = texture2D(dayMap, vUv).rgb;
         float ocean = texture2D(oceanMap, vUv).r;
+        float lights = texture2D(nightMap, vUv).r;
 
         // 拉近時疊上 NASA 的高解析影像：顏色沿用原本的貼圖，只借用它的細節，兩者才接得起來
         if (detailMix > 0.001) {
@@ -149,6 +152,15 @@ const earth = new THREE.Mesh(
             float w = detailMix * edge * hi.a;
             day = mix(day, matched, w);
             ocean = mix(ocean, water, w);
+            // 夜景：跟陸地一樣，大範圍亮度沿用原本的夜景貼圖，細節來自 NASA 的城市燈火圖
+            if (detailNightOn > 0.5) {
+              vec4 nh = texture(detailNight, d);
+              float nl = textureLod(detailNight, d, detailLod).r;
+              float nr = clamp((lights + 0.02) / (nl + 0.02), 0.5, 2.0);
+              // 原本的夜景是一團團光暈、NASA 的是清楚的光點，差很多：邊緣用比較寬的範圍慢慢換過去，才不會看到一條直線
+              float nEdge = smoothstep(0.0, 0.14, min(min(d.x, 1.0 - d.x), min(d.y, 1.0 - d.y)));
+              lights = mix(lights, nh.r * nr, detailMix * nEdge * nh.a);
+            }
           }
         }
         vec3 albedo = mix(day * vec3(1.05, 1.03, 1.0), day * vec3(0.62, 0.84, 1.0), ocean);
@@ -165,7 +177,7 @@ const earth = new THREE.Mesh(
 
         // 夜晚城市燈火：太陽下山後才亮
         float dark = 1.0 - smoothstep(-0.16, -0.015, mu);
-        float city = max(texture2D(nightMap, vUv).r - 0.01, 0.0);
+        float city = max(lights - 0.01, 0.0);
         col += city * vec3(2.4, 1.25, 0.42) * dark;
         col += vec3(0.002, 0.005, 0.014);
 
@@ -184,6 +196,7 @@ scene.add(earth);
 // ---------- 高解析影像（放大時） ----------
 // 平常用上面那張 4096×2048 的全球貼圖（約 10 公里/像素）。拉近後只下載畫面那一區的
 // NASA GIBS 圖磚（Blue Marble，最細約 500 公尺/像素），外加陸地/水域圖讓海岸線和海面反光變清楚。
+// 這一區有天黑的地方時，另外下載同樣細的城市燈火圖（Earth at Night 2012，跟原本的夜景貼圖同一份資料）。
 // 圖磚可以被瀏覽器快取 3 天。
 const GIBS = "https://gibs.earthdata.nasa.gov/wmts/epsg4326/best";
 const TILE = 512, ROWS = 4;
@@ -205,7 +218,14 @@ function detailTarget() {
   const cols = THREE.MathUtils.clamp(Math.ceil((vLon * 1.15) / deg + 1), 4, 6);
   const col0 = (((Math.round((lon + 180) / deg - cols / 2)) % totalCols) + totalCols) % totalCols;
   const row0 = THREE.MathUtils.clamp(Math.round((90 - lat) / deg - ROWS / 2), 0, totalRows - ROWS);
-  return { L, deg, cols, col0, row0, totalCols, key: `${L}/${col0}/${row0}/${cols}` };
+  // 這一區有沒有天黑（城市燈火看得到）的地方：在範圍內取幾個點看太陽高度
+  let night = false;
+  for (let i = 0; i <= 6 && !night; i++)
+    for (let j = 0; j <= 4 && !night; j++) {
+      const p = latLonToVec(90 - (row0 + (j / 4) * ROWS) * deg, -180 + (col0 + (i / 6) * cols) * deg, 1);
+      if (p.dot(sunDir) < 0.05) night = true;
+    }
+  return { L, deg, cols, col0, row0, totalCols, night, key: `${L}/${col0}/${row0}/${cols}/${night ? "n" : "d"}` };
 }
 
 const tileImage = (url) =>
@@ -333,8 +353,8 @@ function loadDetail(t) {
   const id = ++detail.reqId;
   detail.pendingKey = t.key;
   const make = () => Object.assign(document.createElement("canvas"), { width: t.cols * TILE, height: ROWS * TILE });
-  const day = make(), mask = make();
-  const dctx = day.getContext("2d"), mctx = mask.getContext("2d");
+  const day = make(), mask = make(), night = t.night ? make() : null;
+  const dctx = day.getContext("2d"), mctx = mask.getContext("2d"), nctx = night?.getContext("2d");
   const jobs = [];
   for (let i = 0; i < t.cols; i++)
     for (let j = 0; j < ROWS; j++) {
@@ -342,6 +362,7 @@ function loadDetail(t) {
       // 某塊載入失敗就留透明，著色器會在那裡改用原本的貼圖
       jobs.push(tileImage(`${GIBS}/BlueMarble_NextGeneration/default/500m/${t.L}/${row}/${col}.jpeg`).then((img) => dctx.drawImage(img, i * TILE, j * TILE), () => {}));
       jobs.push(tileImage(`${GIBS}/OSM_Land_Water_Map/default/250m/${t.L}/${row}/${col}.png`).then((img) => mctx.drawImage(img, i * TILE, j * TILE), () => {}));
+      if (nctx) jobs.push(tileImage(`${GIBS}/VIIRS_CityLights_2012/default/500m/${t.L}/${row}/${col}.jpeg`).then((img) => nctx.drawImage(img, i * TILE, j * TILE), () => {}));
     }
   Promise.all(jobs).then(() => {
     if (id !== detail.reqId) return; // 已經換到別的地方了
@@ -351,9 +372,11 @@ function loadDetail(t) {
       x.anisotropy = aniso;
       return x;
     };
-    const old = [eu.detailDay.value, eu.detailMask.value];
+    const old = [eu.detailDay.value, eu.detailMask.value, eu.detailNight.value];
     eu.detailDay.value = tex(day, true);
     eu.detailMask.value = tex(mask, false);
+    eu.detailNight.value = night ? tex(night, true) : null;
+    eu.detailNightOn.value = night ? 1 : 0;
     old.forEach((x) => x?.dispose());
     eu.detailBox.value.set((t.col0 * t.deg) / 360, (180 - (t.row0 + ROWS) * t.deg) / 180, (t.cols * t.deg) / 360, (ROWS * t.deg) / 180);
     eu.detailLod.value = Math.max(0, Math.log2(TILE / t.deg / (4096 / 360)));
