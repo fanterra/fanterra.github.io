@@ -699,9 +699,23 @@ document.querySelector("[data-close='gallery']").addEventListener("click", () =>
 
 // ----- 重新整理 -----
 // 用 ?. ：瀏覽器若還快取著舊版 index.html（沒有這顆按鈕），也不會讓整支程式出錯
-$("btn-refresh")?.addEventListener("click", (e) => {
-  e.currentTarget.classList.add("spinning");
-  e.currentTarget.disabled = true;
+// 只用 location.reload() 的話，瀏覽器會沿用快取裡的 CSS/JS（GitHub Pages 讓檔案快取 10 分鐘），
+// 所以先強制重新下載本站的網頁和程式檔，重新整理後一定是最新版。
+$("btn-refresh")?.addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.classList.add("spinning");
+  btn.disabled = true;
+  const urls = new Set([location.pathname]);
+  for (const r of performance.getEntriesByType("resource")) {
+    const u = new URL(r.name);
+    if (u.origin === location.origin && /\.(js|css|html)$/.test(u.pathname)) urls.add(u.pathname);
+  }
+  try {
+    await Promise.race([
+      Promise.all([...urls].map((u) => fetch(u, { cache: "reload" }))),
+      new Promise((r) => setTimeout(r, 5000)), // 網路很慢也不要卡住
+    ]);
+  } catch {}
   location.reload();
 });
 
