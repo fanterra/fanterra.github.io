@@ -44,13 +44,20 @@ async function createRemoteStore() {
     createdAt: row.created_at,
   });
 
-  const toUser = (u) =>
-    u && {
+  const toUser = (u) => {
+    if (!u) return null;
+    const m = u.user_metadata || {};
+    // 自己選的頭像另外存在 avatar（Google 每次登入都會蓋掉 avatar_url）；沒選就用 Google 大頭貼
+    const googleAvatar = m.avatar_url || m.picture || "";
+    return {
       id: u.id,
-      nickname: u.user_metadata?.nickname || "",
-      name: u.user_metadata?.nickname || u.user_metadata?.full_name || u.user_metadata?.name || u.email?.split("@")[0] || "",
-      avatar: u.user_metadata?.avatar_url || u.user_metadata?.picture || "",
+      nickname: m.nickname || "",
+      name: m.nickname || m.full_name || m.name || u.email?.split("@")[0] || "",
+      avatarChoice: m.avatar || "",
+      googleAvatar,
+      avatar: m.avatar || googleAvatar,
     };
+  };
 
   let user = toUser((await sb.auth.getSession()).data.session?.user);
   // 管理員可以刪除任何照片。is_admin() 只回答「目前登入的這個人」是不是管理員，
@@ -87,22 +94,26 @@ async function createRemoteStore() {
     async signOut() {
       await sb.auth.signOut();
     },
-    async setNickname(nickname) {
-      const old = user?.nickname || "";
-      const { data, error } = await sb.auth.updateUser({ data: { nickname } });
+    async setProfile({ nickname, avatar }) {
+      const before = user;
+      const { data, error } = await sb.auth.updateUser({ data: { nickname, avatar } });
       if (error) throw error;
       user = toUser(data.user);
-      if (nickname !== old) {
+      const jobs = [];
+      if (user.nickname !== before.nickname) {
         // 自己沒填名字（或用舊暱稱）的照片、留言改成顯示新暱稱
-        const author = nickname || null;
-        const results = await Promise.all(
-          ["photos", "comments"].flatMap((table) => [
-            sb.from(table).update({ author }).eq("user_id", user.id).is("author", null),
-            sb.from(table).update({ author }).eq("user_id", user.id).in("author", old ? ["", old] : [""]),
-          ])
-        );
-        results.forEach((r) => r.error && console.error(r.error));
+        const author = user.nickname || null;
+        const old = before.nickname;
+        for (const table of ["photos", "comments"]) {
+          jobs.push(sb.from(table).update({ author }).eq("user_id", user.id).is("author", null));
+          jobs.push(sb.from(table).update({ author }).eq("user_id", user.id).in("author", old ? ["", old] : [""]));
+        }
       }
+      if (user.avatar !== before.avatar) {
+        // 自己的照片、留言都換成新頭像
+        for (const table of ["photos", "comments"]) jobs.push(sb.from(table).update({ avatar_url: user.avatar || null }).eq("user_id", user.id));
+      }
+      (await Promise.all(jobs)).forEach((r) => r.error && console.error(r.error));
       listeners.forEach((cb) => cb(user));
     },
 
@@ -204,7 +215,7 @@ function createLocalStore() {
     onAuthChange() {},
     async signIn() {},
     async signOut() {},
-    async setNickname() {},
+    async setProfile() {},
     async fixThumb() {},
     async list() {
       return read();

@@ -857,11 +857,40 @@ $("btn-signout").addEventListener("click", async () => {
 
 // 點頭像設定暱稱
 const profileDialog = $("profile-dialog");
+// 以前的版本把名字存在這台裝置上，會被同一台裝置的其他帳號看到：清掉，名字只存在各自的帳號裡
+localStorage.removeItem("fanterra.author");
+const AVATARS = ["astronaut", "planet", "moon", "rocket", "alien", "cat", "earth", "star"].map((n) => `avatars/${n}.svg`);
+let avatarPick = "";
+function renderAvatarGrid(u) {
+  const grid = $("avatar-grid");
+  const options = [...(u.googleAvatar ? [""] : []), ...AVATARS]; // "" = Google 大頭貼
+  grid.replaceChildren(
+    ...options.map((a) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "avatar-opt";
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String(a === avatarPick));
+      b.setAttribute("aria-label", a ? "預設頭像" : "Google 大頭貼");
+      const img = document.createElement("img");
+      img.alt = "";
+      img.referrerPolicy = "no-referrer";
+      img.src = a || u.googleAvatar;
+      b.append(img);
+      b.addEventListener("click", () => {
+        avatarPick = a;
+        for (const x of grid.children) x.setAttribute("aria-checked", String(x === b));
+      });
+      return b;
+    })
+  );
+}
 function openProfile() {
   const u = store?.user;
   if (!u) return;
-  // 以前的版本把顯示名稱存在這台瀏覽器；還沒設暱稱的話先帶入它
-  $("nickname").value = u.nickname || localStorage.getItem("fanterra.author") || "";
+  $("nickname").value = u.nickname;
+  avatarPick = u.avatarChoice;
+  renderAvatarGrid(u);
   $("profile-error").hidden = true;
   profileDialog.showModal();
 }
@@ -877,16 +906,21 @@ profileDialog.addEventListener("close", () => {
   nicknameWait?.(!!store?.user?.nickname);
   nicknameWait = null;
 });
-// 換暱稱後，畫面上自己沒填名字（或用舊暱稱）的照片、留言跟著換
-function renameMine(old, nick) {
-  const me = store?.user?.id;
-  if (!me || old === nick) return;
-  const match = (x) => x.userId === me && (!x.author || x.author === old);
-  for (const p of photos) if (match(p)) p.author = nick;
-  for (const c of comments) if (match(c)) c.author = nick;
+// 換暱稱、頭像後，畫面上自己的照片、留言跟著換（名字只換沒填的或用舊暱稱的）
+function updateMine(before) {
+  const u = store?.user;
+  if (!u) return;
+  const mine = (x) => x.userId === u.id;
+  for (const x of [...photos, ...comments]) {
+    if (!mine(x)) continue;
+    if (u.nickname !== before.nickname && (!x.author || x.author === before.nickname)) x.author = u.nickname;
+    if (u.avatar !== before.avatar) x.avatar = u.avatar;
+  }
   renderGallery();
   if (viewer.open && viewing) {
     $("viewer-author").textContent = viewing.author || "匿名";
+    $("viewer-avatar").hidden = !viewing.avatar;
+    if (viewing.avatar) $("viewer-avatar").src = viewing.avatar;
     renderComments();
   }
 }
@@ -896,12 +930,11 @@ $("profile-form").addEventListener("submit", async (e) => {
   const nickname = $("nickname").value.trim().slice(0, 40);
   btn.disabled = true;
   try {
-    const old = store.user?.nickname || "";
-    await store.setNickname(nickname);
-    renameMine(old, nickname);
-    localStorage.removeItem("fanterra.author");
+    const before = { ...store.user };
+    await store.setProfile({ nickname, avatar: avatarPick });
+    updateMine(before);
     profileDialog.close();
-    toast(nickname ? `暱稱已設為「${nickname}」` : "已清除暱稱");
+    toast("已儲存");
   } catch (e2) {
     $("profile-error").textContent = "儲存失敗：" + (e2.message || e2);
     $("profile-error").hidden = false;

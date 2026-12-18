@@ -98,7 +98,7 @@
   <div id="account" class="account" hidden>
     <button id="btn-signin" class="btn small google-btn"><svg class="ic"><use href="#i-google"/></svg>用 Google 登入</button>
     <div id="me-chip" class="me-chip" hidden>
-      <button id="btn-profile" class="me-btn" title="設定暱稱">
+      <button id="btn-profile" class="me-btn" title="頭像與暱稱">
         <img id="me-avatar" alt="" referrerpolicy="no-referrer">
         <span id="me-name"></span>
       </button>
@@ -178,8 +178,11 @@
   <dialog id="profile-dialog">
     <form id="profile-form" method="dialog">
       <div class="panel-head">
-        <h2>設定暱稱</h2>
+        <h2>頭像與暱稱</h2>
         <button type="button" class="icon-btn" data-close-dialog aria-label="關閉"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="field">頭像
+        <div id="avatar-grid" class="avatar-grid" role="radiogroup" aria-label="頭像"></div>
       </div>
       <label class="field">暱稱
         <input id="nickname" maxlength="40" placeholder="例如：小明" autocomplete="nickname">

@@ -72,6 +72,7 @@ npx serve .        # 或 python -m http.server 8000
 | `config.js` | Supabase 設定 |
 | `supabase/setup.sql` | 資料表、權限、Storage 設定 |
 | `textures/` | 地球貼圖（由 8K 原圖縮成 4K） |
+| `avatars/` | 預設頭像（點右上角的頭像可以換） |
 | `og.jpg` | 分享連結時的預覽圖（1200×630，由 Blender 算圖 `Earth_v2.png` 裁切） |
 
 ## 隱私與安全
