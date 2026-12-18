@@ -1,4 +1,4 @@
-# Fanterra · 照片地球
+# Fanterra
 
 網站：<https://fanterra.github.io/>
 
