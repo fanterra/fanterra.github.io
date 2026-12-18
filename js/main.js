@@ -1005,7 +1005,16 @@ async function copyLink(p, labelEl) {
     let ok = false;
     try { ok = document.execCommand("copy"); } catch {}
     t.remove();
-    if (!ok) return prompt("複製這個連結：", url);
+    if (!ok) {
+      // 還是不行（少數 App 內建瀏覽器）：改用系統分享選單，再不行就讓人自己複製
+      try {
+        if (navigator.share) return await navigator.share({ url });
+      } catch (e) {
+        if (e?.name === "AbortError") return;
+      }
+      try { prompt("複製這個連結：", url); } catch { toast(url, 10000); }
+      return;
+    }
   }
   // 照片視窗打開時，畫面底部的提示會被視窗蓋住，所以直接改按鈕上的字
   if (labelEl) {
