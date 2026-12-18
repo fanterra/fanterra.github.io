@@ -1171,7 +1171,14 @@ function renderGallery() {
       c.textContent = p.caption || "（沒有說明）";
       const m = document.createElement("p");
       m.className = "g-meta";
-      m.textContent = `${p.author || "匿名"} · ${new Date(p.createdAt).toLocaleDateString("zh-TW")}`;
+      const at = new Date(p.createdAt);
+      const who = document.createElement("span");
+      who.className = "g-author"; // 名字太長時縮成「…」，日期和時間一定看得到
+      who.textContent = p.author || "匿名";
+      const when = document.createElement("span");
+      when.className = "g-when";
+      when.textContent = ` · ${at.toLocaleDateString("zh-TW")} · ${at.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;
+      m.append(who, when);
       box.append(c, m);
       b.append(img, box);
       b.addEventListener("click", () => {
