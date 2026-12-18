@@ -6,6 +6,17 @@
   <title>Fanterra · 照片地球</title>
   <meta name="description" content="在 3D 地球上分享照片：旋轉地球、定位自己、上傳照片留下標記。">
   <meta name="theme-color" content="#02040a">
+  <!-- 貼到 Threads、FB、LINE 等地方時的連結預覽 -->
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://fanterra.github.io/">
+  <meta property="og:site_name" content="Fanterra">
+  <meta property="og:title" content="Fanterra · 照片地球">
+  <meta property="og:description" content="在 3D 地球上分享照片：旋轉地球、定位自己、上傳照片留下標記。">
+  <meta property="og:image" content="https://fanterra.github.io/og.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="從太空看到的地球">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
   <script type="importmap">
@@ -87,8 +98,10 @@
   <div id="account" class="account" hidden>
     <button id="btn-signin" class="btn small google-btn"><svg class="ic"><use href="#i-google"/></svg>用 Google 登入</button>
     <div id="me-chip" class="me-chip" hidden>
-      <img id="me-avatar" alt="" referrerpolicy="no-referrer">
-      <span id="me-name"></span>
+      <button id="btn-profile" class="me-btn" title="設定暱稱">
+        <img id="me-avatar" alt="" referrerpolicy="no-referrer">
+        <span id="me-name"></span>
+      </button>
       <button id="btn-signout" class="icon-btn" title="登出" aria-label="登出"><svg class="ic"><use href="#i-logout"/></svg></button>
     </div>
   </div>
@@ -145,6 +158,7 @@
       </label>
       <label class="field">顯示名稱（可以改，不一定要用本名）
         <input id="author" maxlength="40" placeholder="匿名">
+        <small id="author-hint" class="tiny"></small>
       </label>
 
       <p id="upload-error" class="error" hidden></p>
@@ -159,6 +173,21 @@
     </div>
     <p class="muted">用 Google 帳號登入，就能把照片放到地球上。不用登入也可以看大家的照片。</p>
     <button id="login-google" class="btn wide google-btn big"><svg class="ic"><use href="#i-google"/></svg>用 Google 帳號登入</button>
+  </dialog>
+
+  <dialog id="profile-dialog">
+    <form id="profile-form" method="dialog">
+      <div class="panel-head">
+        <h2>設定暱稱</h2>
+        <button type="button" class="icon-btn" data-close-dialog aria-label="關閉"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <p class="muted">上傳照片時沒有填顯示名稱，就會自動用這個暱稱。暱稱存在你的帳號裡，換手機登入也會在。</p>
+      <label class="field">暱稱
+        <input id="nickname" maxlength="40" placeholder="例如：小明" autocomplete="nickname">
+      </label>
+      <p id="profile-error" class="error" hidden></p>
+      <button type="submit" id="profile-save" class="btn primary wide">儲存</button>
+    </form>
   </dialog>
 
   <dialog id="viewer">

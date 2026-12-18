@@ -33,6 +33,26 @@ export async function compressImage(file, { maxEdge = MAX_EDGE, quality = QUALIT
   return toBlob(out, "image/jpeg", q);
 }
 
+// 照片清單用的小縮圖（清單上只顯示 56px，原圖要 0.5 MB，縮圖只要幾十 KB，省很多流量）
+// 短邊縮到 200px（手機高解析螢幕也夠清楚），一律存 JPEG，所有瀏覽器都能產生
+const THUMB_SHORT = 200;
+const THUMB_LONG_MAX = 480;
+export async function makeThumb(src) {
+  const img = src instanceof Blob ? await loadImage(src) : src;
+  const w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+  const scale = Math.min(1, THUMB_SHORT / Math.min(w0, h0), THUMB_LONG_MAX / Math.max(w0, h0));
+  const w = Math.max(1, Math.round(w0 * scale)), h = Math.max(1, Math.round(h0 * scale));
+  let cur = img, sw = w0, sh = h0;
+  while (sw / 2 >= w && sh / 2 >= h) {
+    const c = makeCanvas(Math.round(sw / 2), Math.round(sh / 2));
+    draw(c, cur);
+    cur = c; sw = c.width; sh = c.height;
+  }
+  const out = makeCanvas(w, h);
+  draw(out, cur);
+  return toBlob(out, "image/jpeg", 0.8);
+}
+
 function loadImage(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);

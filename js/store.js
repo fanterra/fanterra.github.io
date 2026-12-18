@@ -3,6 +3,11 @@
 // - 沒設定：示範模式，照片只存在這個瀏覽器的 localStorage，不需要登入。
 import { SUPABASE_URL, SUPABASE_KEY, BUCKET } from "../config.js";
 
+import { makeThumb } from "./image.js";
+
+// 縮圖跟原圖放在同一個資料夾，檔名固定加上 .thumb.jpg，不用另外記在資料表
+export const thumbPathOf = (path) => path.replace(/\.[^./]+$/, "") + ".thumb.jpg";
+
 export async function createStore() {
   if (SUPABASE_URL && SUPABASE_KEY) return createRemoteStore();
   return createLocalStore();
@@ -25,12 +30,15 @@ async function createRemoteStore() {
     imagePath: row.image_path,
     createdAt: row.created_at,
     url: sb.storage.from(BUCKET).getPublicUrl(row.image_path).data.publicUrl,
+    thumb: sb.storage.from(BUCKET).getPublicUrl(thumbPathOf(row.image_path)).data.publicUrl,
   });
 
+  // 暱稱存在帳號的 user_metadata：換手機也在，而且只有本人看得到（不會公開 Google 本名）
   const toUser = (u) =>
     u && {
       id: u.id,
-      name: u.user_metadata?.full_name || u.user_metadata?.name || u.email?.split("@")[0] || "",
+      nickname: u.user_metadata?.nickname || "",
+      name: u.user_metadata?.nickname || u.user_metadata?.full_name || u.user_metadata?.name || u.email?.split("@")[0] || "",
       avatar: u.user_metadata?.avatar_url || u.user_metadata?.picture || "",
     };
 
@@ -38,6 +46,10 @@ async function createRemoteStore() {
   // 管理員可以刪除任何照片。is_admin() 只回答「目前登入的這個人」是不是管理員，
   // 別人查不到誰是管理員。
   let isAdmin = false;
+  const fixing = new Set();
+  // 資料庫的上傳規則擋下來時（目前只有「24 小時內上傳太多張」會這樣），換成看得懂的說明
+  const friendly = (e) =>
+    /row-level security/i.test(e?.message || "") ? new Error("24 小時內最多上傳 20 張照片，晚點再來吧") : e;
   const checkAdmin = async () => {
     if (!user) return (isAdmin = false);
     const { data, error } = await sb.rpc("is_admin");
@@ -65,28 +77,47 @@ async function createRemoteStore() {
     async signOut() {
       await sb.auth.signOut();
     },
+    async setNickname(nickname) {
+      const { data, error } = await sb.auth.updateUser({ data: { nickname } });
+      if (error) throw error;
+      user = toUser(data.user);
+      listeners.forEach((cb) => cb(user));
+    },
 
     async list() {
       const { data, error } = await sb.from("photos").select("*").order("created_at", { ascending: false }).limit(2000);
       if (error) throw error;
       return data.map(toPhoto);
     },
-    async add({ blob, lat, lon, caption, author }) {
+    async add({ blob, thumb, lat, lon, caption, author }) {
       if (!user) throw new Error("請先登入");
       const ext = blob.type === "image/webp" ? "webp" : "jpg";
       const path = `${user.id}/${crypto.randomUUID()}.${ext}`; // 每個人只能寫自己的資料夾
       const up = await sb.storage.from(BUCKET).upload(path, blob, { contentType: blob.type, cacheControl: "31536000" });
-      if (up.error) throw up.error;
+      if (up.error) throw friendly(up.error);
+      // 縮圖失敗不影響上傳：清單會改用原圖
+      if (thumb) await sb.storage.from(BUCKET).upload(thumbPathOf(path), thumb, { contentType: "image/jpeg", cacheControl: "31536000" });
       const { data, error } = await sb
         .from("photos")
         .insert({ lat, lon, caption, author, avatar_url: user.avatar, image_path: path })
         .select()
         .single();
       if (error) {
-        await sb.storage.from(BUCKET).remove([path]);
-        throw error;
+        await sb.storage.from(BUCKET).remove([path, thumbPathOf(path)]);
+        throw friendly(error);
       }
       return toPhoto(data);
+    },
+    // 舊照片沒有縮圖：本人或管理員看到時順手補上（每張只試一次）
+    async fixThumb(photo) {
+      if (!user || !(photo.userId === user.id || isAdmin) || !photo.imagePath || fixing.has(photo.id)) return;
+      fixing.add(photo.id);
+      try {
+        const res = await fetch(photo.url);
+        if (!res.ok) return;
+        const blob = await makeThumb(await res.blob());
+        await sb.storage.from(BUCKET).upload(thumbPathOf(photo.imagePath), blob, { contentType: "image/jpeg", cacheControl: "31536000" });
+      } catch { /* 補不了就算了，清單會繼續用原圖 */ }
     },
     canDelete(photo) {
       return !!user && (photo.userId === user.id || isAdmin);
@@ -94,7 +125,7 @@ async function createRemoteStore() {
     async remove(photo) {
       const { error } = await sb.from("photos").delete().eq("id", photo.id);
       if (error) throw error;
-      await sb.storage.from(BUCKET).remove([photo.imagePath]);
+      await sb.storage.from(BUCKET).remove([photo.imagePath, thumbPathOf(photo.imagePath)]);
     },
     subscribe({ onInsert, onDelete }) {
       sb.channel("photos-feed")
@@ -124,6 +155,8 @@ function createLocalStore() {
     onAuthChange() {},
     async signIn() {},
     async signOut() {},
+    async setNickname() {},
+    async fixThumb() {},
     async list() {
       return read();
     },

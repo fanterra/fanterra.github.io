@@ -67,17 +67,19 @@ npx serve .        # 或 python -m http.server 8000
 | `index.html` / `style.css` | 介面 |
 | `js/main.js` | 3D 地球、標記、上傳流程 |
 | `js/sun.js` | 真實太陽直射點計算（含季節、均時差） |
-| `js/image.js` | 上傳前壓縮照片（長邊 2560px、WebP/JPEG 高品質、去除 EXIF）、讀照片 GPS |
+| `js/image.js` | 上傳前壓縮照片（長邊 2560px、WebP/JPEG 高品質、去除 EXIF）、產生清單用的小縮圖（`.thumb.jpg`）、讀照片 GPS |
 | `js/store.js` | 資料儲存（Supabase 或瀏覽器） |
 | `config.js` | Supabase 設定 |
 | `supabase/setup.sql` | 資料表、權限、Storage 設定 |
 | `textures/` | 地球貼圖（由 8K 原圖縮成 4K） |
+| `og.jpg` | 分享連結時的預覽圖（1200×630，由 Blender 算圖 `Earth_v2.png` 裁切） |
 
 ## 隱私與安全
 
 - 座標四捨五入到小數 2 位（約 1 公里），照片重新壓縮時會去掉 EXIF（包含精確 GPS）。
 - 資料庫有 Row Level Security：任何人可讀；只有登入者能上傳，且只能刪自己的。
 - 每張照片上限 5 MB，只接受 JPEG / WebP / PNG。
+- 每個人 24 小時內最多上傳 20 張照片（管理員不受限制），避免有人灌爆免費空間。
 
 ## 授權
 

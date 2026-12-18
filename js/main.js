@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { createStore } from "./store.js";
-import { compressImage, readGps } from "./image.js";
+import { compressImage, makeThumb, readGps } from "./image.js";
 import { subsolarPoint } from "./sun.js";
 
 const R = 1;
@@ -41,6 +41,7 @@ const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.enablePan = false;
+controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE }; // 雙指：捏合縮放，同時拖著走也會轉動地球
 controls.minDistance = 1.12;
 controls.maxDistance = 7;
 controls.zoomSpeed = 0.8;
@@ -850,6 +851,34 @@ $("btn-signout").addEventListener("click", async () => {
   toast("已登出");
 });
 
+// 點頭像設定暱稱
+const profileDialog = $("profile-dialog");
+$("btn-profile").addEventListener("click", () => {
+  const u = store?.user;
+  if (!u) return;
+  // 以前的版本把顯示名稱存在這台瀏覽器；還沒設暱稱的話先帶入它
+  $("nickname").value = u.nickname || localStorage.getItem("fanterra.author") || "";
+  $("profile-error").hidden = true;
+  profileDialog.showModal();
+});
+$("profile-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const btn = $("profile-save");
+  const nickname = $("nickname").value.trim().slice(0, 40);
+  btn.disabled = true;
+  try {
+    await store.setNickname(nickname);
+    localStorage.removeItem("fanterra.author");
+    profileDialog.close();
+    toast(nickname ? `暱稱已設為「${nickname}」` : "已清除暱稱");
+  } catch (e2) {
+    $("profile-error").textContent = "儲存失敗：" + (e2.message || e2);
+    $("profile-error").hidden = false;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
 // ----- 相片檢視 -----
 const viewer = $("viewer");
 let viewing = null;
@@ -912,9 +941,15 @@ function renderGallery() {
       const li = document.createElement("li");
       const b = document.createElement("button");
       const img = document.createElement("img");
-      img.src = p.url;
       img.loading = "lazy";
       img.alt = "";
+      if (p.thumb) {
+        img.src = p.thumb; // 小縮圖，省流量
+        img.addEventListener("error", () => {
+          img.src = p.url; // 舊照片還沒有縮圖：先用原圖，本人或管理員看到時順手補一張
+          store.fixThumb(p);
+        }, { once: true });
+      } else img.src = p.url;
       const box = document.createElement("div");
       box.className = "g-text";
       const c = document.createElement("p");
@@ -1015,7 +1050,10 @@ function resetUpload() {
 $("btn-upload").addEventListener("click", () => {
   if (!store) return toast("還在載入，請稍等一下");
   if (store.requiresLogin && !store.user) return $("login-dialog").showModal();
-  $("author").value = localStorage.getItem("fanterra.author") ?? store.user?.name ?? "";
+  const nick = store.user?.nickname || "";
+  $("author").value = "";
+  $("author").placeholder = nick || "匿名";
+  $("author-hint").textContent = nick ? `沒填的話會用你的暱稱「${nick}」` : store.user ? "沒填就顯示「匿名」。點右上角的頭像可以設定暱稱" : "沒填就顯示「匿名」";
   dialog.showModal();
 });
 dialog.addEventListener("close", () => { if (!picking) pickMarker.visible = false; });
@@ -1081,10 +1119,11 @@ $("upload-form").addEventListener("submit", async (e) => {
   btn.textContent = "壓縮中…";
   try {
     const blob = await compressImage(file, store.shared ? {} : { maxEdge: 1280, quality: 0.8 }); // 示範模式空間很小
+    const thumb = store.shared ? await makeThumb(blob).catch(() => null) : null;
     btn.textContent = "上傳中…";
-    const author = $("author").value.trim().slice(0, 40);
-    localStorage.setItem("fanterra.author", author);
-    const photo = await store.add({ blob, lat: loc.lat, lon: loc.lon, caption: $("caption").value.trim().slice(0, 280), author });
+    // 顯示名稱沒填 → 用暱稱 → 都沒有就是匿名
+    const author = ($("author").value.trim() || store.user?.nickname || "").slice(0, 40);
+    const photo = await store.add({ blob, thumb, lat: loc.lat, lon: loc.lon, caption: $("caption").value.trim().slice(0, 280), author });
     addPhoto(photo, true);
     const at = { ...loc };
     dialog.close();

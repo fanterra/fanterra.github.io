@@ -14,6 +14,7 @@ create table if not exists public.photos (
   avatar_url  text check (char_length(avatar_url) <= 500)
 );
 create index if not exists photos_created_at_idx on public.photos (created_at desc);
+create index if not exists photos_user_created_idx on public.photos (user_id, created_at desc);
 
 alter table public.photos enable row level security;
 
@@ -27,9 +28,24 @@ alter table public.admins enable row level security;
 -- 只回答「目前登入的人」是不是管理員
 create or replace function public.is_admin() returns boolean
 language sql stable security definer set search_path = ''
-as $ select exists (select 1 from public.admins where user_id = auth.uid()) $;
+as $$ select exists (select 1 from public.admins where user_id = auth.uid()) $$;
 revoke execute on function public.is_admin() from public, anon;
 grant execute on function public.is_admin() to authenticated;
+
+-- 防止有人灌爆：每個人 24 小時內最多 20 張照片（一張照片 = 原圖 + 縮圖兩個檔案）。管理員不受限制。
+create or replace function public.recent_photo_count() returns integer
+language sql stable security definer set search_path = ''
+as $$ select count(*)::int from public.photos
+      where user_id = auth.uid() and created_at > now() - interval '24 hours' $$;
+create or replace function public.recent_file_count() returns integer
+language sql stable security definer set search_path = ''
+as $$ select count(*)::int from storage.objects
+      where bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text
+        and created_at > now() - interval '24 hours' $$;
+revoke execute on function public.recent_photo_count() from public, anon;
+revoke execute on function public.recent_file_count() from public, anon;
+grant execute on function public.recent_photo_count() to authenticated;
+grant execute on function public.recent_file_count() to authenticated;
 
 grant select on public.photos to anon, authenticated;
 grant insert, delete on public.photos to authenticated;
@@ -43,7 +59,8 @@ create policy "photos are public" on public.photos
 drop policy if exists "signed-in users add own photos" on public.photos;
 create policy "signed-in users add own photos" on public.photos
   for insert to authenticated
-  with check (user_id = auth.uid() and image_path like auth.uid()::text || '/%');
+  with check (user_id = auth.uid() and image_path like auth.uid()::text || '/%'
+              and (public.recent_photo_count() < 20 or public.is_admin()));
 
 -- 只能刪自己的照片（管理員可以刪任何照片）
 drop policy if exists "users delete own photos" on public.photos;
@@ -64,11 +81,18 @@ on conflict (id) do update
       file_size_limit = excluded.file_size_limit,
       allowed_mime_types = excluded.allowed_mime_types;
 
--- 登入的人只能上傳到「自己的使用者 ID」資料夾
+-- 登入的人只能上傳到「自己的使用者 ID」資料夾，24 小時內最多 45 個檔案（20 張照片各有原圖和縮圖，再留一點餘裕）
 drop policy if exists "upload to own folder" on storage.objects;
 create policy "upload to own folder" on storage.objects
   for insert to authenticated
-  with check (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
+  with check (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text
+              and (public.recent_file_count() < 45 or public.is_admin()));
+
+-- 管理員可以幫舊照片補上縮圖（只能新增 .thumb.jpg）
+drop policy if exists "admins add thumbnails" on storage.objects;
+create policy "admins add thumbnails" on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'photos' and public.is_admin() and name like '%.thumb.jpg');
 
 -- 刪除檔案時 Storage API 也需要 select 權限（只開放自己的資料夾；管理員全部）
 drop policy if exists "read own files" on storage.objects;
