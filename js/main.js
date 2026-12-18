@@ -22,6 +22,10 @@ function vecToLatLon(v) {
   return { lat, lon };
 }
 const round2 = (x) => Math.round(x * 100) / 100;
+const fmtWhen = (iso) => {
+  const at = new Date(iso);
+  return `${at.toLocaleDateString("zh-TW")} · ${at.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;
+};
 const fmtLatLon = ({ lat, lon }) =>
   `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"}, ${Math.abs(lon).toFixed(2)}°${lon >= 0 ? "E" : "W"}`;
 
@@ -961,7 +965,7 @@ async function openViewer(photo) {
   $("viewer-author").textContent = photo.author || "匿名";
   $("viewer-avatar").hidden = !photo.avatar;
   if (photo.avatar) $("viewer-avatar").src = photo.avatar;
-  $("viewer-date").textContent = new Date(photo.createdAt).toLocaleString("zh-TW", { dateStyle: "medium", timeStyle: "short" });
+  $("viewer-date").textContent = ` · ${fmtWhen(photo.createdAt)}`;
   $("viewer-loc").textContent = fmtLatLon(photo);
   $("viewer-delete").hidden = !store?.canDelete(photo);
   loadComments(photo);
@@ -1171,13 +1175,12 @@ function renderGallery() {
       c.textContent = p.caption || "（沒有說明）";
       const m = document.createElement("p");
       m.className = "g-meta";
-      const at = new Date(p.createdAt);
       const who = document.createElement("span");
       who.className = "g-author"; // 名字太長時縮成「…」，日期和時間一定看得到
       who.textContent = p.author || "匿名";
       const when = document.createElement("span");
       when.className = "g-when";
-      when.textContent = ` · ${at.toLocaleDateString("zh-TW")} · ${at.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" })}`;
+      when.textContent = ` · ${fmtWhen(p.createdAt)}`;
       m.append(who, when);
       box.append(c, m);
       b.append(img, box);

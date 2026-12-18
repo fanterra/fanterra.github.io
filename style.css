@@ -182,8 +182,10 @@ legend { color: var(--muted); font-size: 13px; padding: 0 4px; }
 .me-btn:active { transform: scale(.96); transition-duration: .08s; }
 .me-chip img { width: 30px; height: 30px; border-radius: 50%; background: #223; }
 .me-chip span { font-size: 14px; max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.author-line { display: flex; align-items: center; gap: 6px; }
-.author-line img { width: 22px; height: 22px; border-radius: 50%; }
+.author-line { display: flex; align-items: baseline; font-size: 13px; white-space: nowrap; }
+.author-line img { width: 22px; height: 22px; border-radius: 50%; flex: none; align-self: center; margin-right: 8px; }
+#viewer-author { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+#viewer-date { flex: none; white-space: pre; }
 .viewer-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .comments { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .comments-title { margin: 0 0 10px; font-size: 14px; font-weight: 600; color: var(--muted); }
