@@ -228,4 +228,5 @@ dialog:not([open])::backdrop { background-color: rgba(0, 0, 0, 0); backdrop-filt
   .panel { top: auto; bottom: 100px; height: 45vh; right: 12px; width: calc(100% - 24px); }
   .banner { top: 74px; }
   .pick-hint { top: 120px; }
+  .wide-only { display: none; }
 }

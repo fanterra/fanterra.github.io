@@ -93,10 +93,21 @@ const sharedVert = /* glsl */ `
 const earth = new THREE.Mesh(
   new THREE.SphereGeometry(R, 256, 128),
   new THREE.ShaderMaterial({
-    uniforms: { dayMap: { value: dayMap }, nightMap: { value: nightMap }, oceanMap: { value: oceanMap }, sunDir: { value: sunDir } },
+    uniforms: {
+      dayMap: { value: dayMap }, nightMap: { value: nightMap }, oceanMap: { value: oceanMap }, sunDir: { value: sunDir },
+      // 放大時的高解析影像（見下方「高解析影像」）
+      detailDay: { value: null }, detailMask: { value: null },
+      detailBox: { value: new THREE.Vector4(0, 0, 1, 1) }, // 這塊影像在全球貼圖上的範圍：u 起點、v 起點、u 寬、v 高
+      detailMix: { value: 0 }, detailLod: { value: 0 },
+      // 這一區的整體調色（在 CPU 上比較兩張圖算出來；算不出來時 detailOk 對應的那項是 0）
+      detailWater: { value: null }, // 水面：原本貼圖 − NASA 的色差，每一小格各算一次（小圖，會平滑內插）
+      detailLand: { value: new THREE.Vector3() }, // 陸地：原本貼圖 ÷ NASA 的平均比
+      detailOk: { value: new THREE.Vector2() }, // x = 水面可用、y = 陸地可用
+    },
     vertexShader: sharedVert,
     fragmentShader: /* glsl */ `
       uniform sampler2D dayMap, nightMap, oceanMap; uniform vec3 sunDir;
+      uniform sampler2D detailDay, detailMask; uniform vec4 detailBox; uniform float detailMix, detailLod; uniform sampler2D detailWater; uniform vec3 detailLand; uniform vec2 detailOk;
       varying vec2 vUv; varying vec3 vN; varying vec3 vP;
       void main() {
         vec3 n = normalize(vN);
@@ -105,6 +116,36 @@ const earth = new THREE.Mesh(
 
         vec3 day = texture2D(dayMap, vUv).rgb;
         float ocean = texture2D(oceanMap, vUv).r;
+
+        // 拉近時疊上 NASA 的高解析影像：顏色沿用原本的貼圖，只借用它的細節，兩者才接得起來
+        if (detailMix > 0.001) {
+          vec2 d = vec2(fract(vUv.x - detailBox.x) / detailBox.z, (vUv.y - detailBox.y) / detailBox.w);
+          if (d.x < 1.0 && d.y > 0.0 && d.y < 1.0) {
+            vec4 hi = texture(detailDay, d);
+            vec3 lo = textureLod(detailDay, d, detailLod).rgb; // 模糊到跟原本貼圖一樣的程度
+            // 陸地：依「原本貼圖 ÷ 同樣模糊程度的 NASA 影像」逐點調色，大範圍顏色跟原本一樣、細節來自 NASA。
+            //   原本貼圖上看不到的小島，改用這一區陸地的平均調色（不然會被當成海水染成深藍）。
+            // 水面：NASA 影像加上附近海面的色差（在 CPU 上一小格一小格算好）。
+            //   用乘的會把混濁的近岸海水放大成一圈白邊；用「減掉模糊版」取細節的話，小島周圍會暗一圈。
+            vec4 m = texture(detailMask, d); // NASA 陸地/水域圖：水 ≈ 0.5、陸地 ≈ 0.29
+            // 陸地/水域圖會把很小的島畫得比實際大，衛星影像上那裡其實是海（很暗、偏藍），以影像為準
+            float lum = dot(hi.rgb, vec3(0.2126, 0.7152, 0.0722));
+            float bluish = smoothstep(1.6, 2.4, hi.b / max(max(hi.r, hi.g), 0.0005));
+            float looksSea = max(bluish, 1.0 - smoothstep(0.0015, 0.004, lum)) * (1.0 - smoothstep(0.015, 0.04, lum));
+            float water = max(smoothstep(0.36, 0.44, m.r) * m.a, looksSea * hi.a);
+            vec3 ratio = clamp((day + 0.01) / (lo + 0.01), 0.35, 20.0);
+            vec3 land = hi.rgb * ratio;
+            if (detailOk.y > 0.5) land = mix(land, hi.rgb * detailLand, smoothstep(0.2, 0.7, ocean));
+            vec3 sea = detailOk.x > 0.5
+              ? max(hi.rgb + texture(detailWater, d).rgb, 0.0)
+              : max(day + (hi.rgb - lo) * min(ratio, vec3(2.0)), 0.0);
+            vec3 matched = mix(land, sea, water);
+            float edge = smoothstep(0.0, 0.05, min(min(d.x, 1.0 - d.x), min(d.y, 1.0 - d.y)));
+            float w = detailMix * edge * hi.a;
+            day = mix(day, matched, w);
+            ocean = mix(ocean, water, w);
+          }
+        }
         vec3 albedo = mix(day * vec3(1.05, 1.03, 1.0), day * vec3(0.62, 0.84, 1.0), ocean);
         float twilight = 1.0 - smoothstep(0.0, 0.32, mu);
         albedo *= mix(vec3(1.0), vec3(1.36, 0.64, 0.39), twilight * 0.85);
@@ -135,6 +176,211 @@ const earth = new THREE.Mesh(
 );
 scene.add(earth);
 
+// ---------- 高解析影像（放大時） ----------
+// 平常用上面那張 4096×2048 的全球貼圖（約 10 公里/像素）。拉近後只下載畫面那一區的
+// NASA GIBS 圖磚（Blue Marble，最細約 500 公尺/像素），外加陸地/水域圖讓海岸線和海面反光變清楚。
+// 圖磚可以被瀏覽器快取 3 天。
+const GIBS = "https://gibs.earthdata.nasa.gov/wmts/epsg4326/best";
+const TILE = 512, ROWS = 4;
+const eu = earth.material.uniforms;
+const detail = { timer: 0, want: false, candidate: "", stable: 0, pendingKey: "", shownKey: "", reqId: 0 };
+
+// 依目前鏡頭決定要哪一層、哪幾塊圖磚；不需要（原本的貼圖就夠清楚）時回傳 null
+function detailTarget() {
+  const dist = camera.position.length();
+  const V = 2 * (dist - R) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * THREE.MathUtils.RAD2DEG; // 畫面高度約涵蓋幾度
+  const H = innerHeight * renderer.getPixelRatio();
+  if (H / V < (4096 / 360) * 1.6) return null;
+  const L = Math.min(7, Math.floor(Math.log2(288 / (V / 2.6)))); // GIBS 第 L 層一塊圖磚 = 288/2^L 度
+  if (L < 4) return null;
+  const deg = 288 / 2 ** L;
+  const totalCols = Math.round(360 / deg), totalRows = Math.round(180 / deg);
+  const { lat, lon } = vecToLatLon(camera.position);
+  const vLon = (V * camera.aspect) / Math.max(Math.cos(lat * THREE.MathUtils.DEG2RAD), 0.2);
+  const cols = THREE.MathUtils.clamp(Math.ceil((vLon * 1.15) / deg + 1), 4, 6);
+  const col0 = (((Math.round((lon + 180) / deg - cols / 2)) % totalCols) + totalCols) % totalCols;
+  const row0 = THREE.MathUtils.clamp(Math.round((90 - lat) / deg - ROWS / 2), 0, totalRows - ROWS);
+  return { L, deg, cols, col0, row0, totalCols, key: `${L}/${col0}/${row0}/${cols}` };
+}
+
+const tileImage = (url) =>
+  new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = url;
+  });
+
+// 比較這一區「原本貼圖」和「NASA 影像」的顏色：
+//   水面 → 每一小格各算色差（離岸太近的格子不算，原本貼圖的海岸是糊的），沒有水的格子用附近的補
+//   陸地 → 整區一個平均比例
+const srgbToLinear = (c) => ((c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+// 每次只縮一半，才是真正的平均（一次縮很多倍的話，瀏覽器只會挑幾個點）
+function shrink(src, sx, sy, sw, sh, W, H) {
+  for (;;) {
+    const half = sw / 2 >= W && sh / 2 >= H;
+    const w = half ? Math.ceil(sw / 2) : W, h = half ? Math.ceil(sh / 2) : H;
+    const c = Object.assign(document.createElement("canvas"), { width: w, height: h });
+    const x = c.getContext("2d", { willReadFrequently: !half });
+    x.imageSmoothingQuality = "high";
+    x.drawImage(src, sx, sy, sw, sh, 0, 0, w, h);
+    if (!half) return x.getImageData(0, 0, w, h).data;
+    [src, sx, sy, sw, sh] = [c, 0, 0, w, h];
+  }
+}
+// 沒有值的格子用附近的平均補上：先一層層縮小取平均，再從粗的那層往回填
+function fillGaps(v, has, W, H) {
+  const levels = [{ v, has, w: W, h: H }];
+  while (levels.at(-1).w > 1 || levels.at(-1).h > 1) {
+    const c = levels.at(-1), w = Math.ceil(c.w / 2), h = Math.ceil(c.h / 2);
+    const n = { v: new Float32Array(w * h * 3), has: new Uint8Array(w * h), w, h };
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        const sum = [0, 0, 0];
+        let cnt = 0;
+        for (let yy = y * 2; yy < Math.min(y * 2 + 2, c.h); yy++)
+          for (let xx = x * 2; xx < Math.min(x * 2 + 2, c.w); xx++) {
+            const q = yy * c.w + xx;
+            if (!c.has[q]) continue;
+            for (let k = 0; k < 3; k++) sum[k] += c.v[q * 3 + k];
+            cnt++;
+          }
+        if (!cnt) continue;
+        const p = y * w + x;
+        for (let k = 0; k < 3; k++) n.v[p * 3 + k] = sum[k] / cnt;
+        n.has[p] = 1;
+      }
+    levels.push(n);
+  }
+  for (let l = levels.length - 2; l >= 0; l--) {
+    const c = levels[l], up = levels[l + 1];
+    for (let y = 0; y < c.h; y++)
+      for (let x = 0; x < c.w; x++) {
+        const p = y * c.w + x;
+        if (c.has[p]) continue;
+        const q = (y >> 1) * up.w + (x >> 1);
+        for (let k = 0; k < 3; k++) c.v[p * 3 + k] = up.v[q * 3 + k];
+        c.has[p] = up.has[q];
+      }
+  }
+}
+
+function patchColors(t, day, mask) {
+  const img = dayMap.image;
+  const sx = ((t.col0 * t.deg) / 360) * img.width, sw = ((t.cols * t.deg) / 360) * img.width;
+  const sy = ((t.row0 * t.deg) / 180) * img.height, sh = ((ROWS * t.deg) / 180) * img.height;
+  if (sx + sw > img.width) return { water: null, land: null }; // 跨過換日線的少見情況就不算了
+  const W = t.cols * 32, H = ROWS * 32;
+  const base = shrink(img, sx, sy, sw, sh, W, H);
+  const det = shrink(day, 0, 0, day.width, day.height, W, H);
+  const msk = shrink(mask, 0, 0, mask.width, mask.height, W, H);
+  const ok = (p) => msk[p * 4 + 3] >= 250 && det[p * 4 + 3] >= 250;
+  const wet = (p) => ok(p) && msk[p * 4] >= 124; // 這格（幾乎）都是水
+  const off = new Float32Array(W * H * 3);
+  const has = new Uint8Array(W * H);
+  let nWater = 0;
+  const lb = [0, 0, 0], ld = [0, 0, 0];
+  let nLand = 0;
+  for (let p = 0; p < W * H; p++) {
+    const i = p * 4, x = p % W, y = (p / W) | 0;
+    if (!ok(p)) continue;
+    let open = wet(p); // 自己和周圍 8 格都是水才算
+    for (let dy = -1; open && dy <= 1; dy++)
+      for (let dx = -1; open && dx <= 1; dx++) {
+        const xx = x + dx, yy = y + dy;
+        if (xx >= 0 && yy >= 0 && xx < W && yy < H && !wet(yy * W + xx)) open = false;
+      }
+    if (open) {
+      for (let k = 0; k < 3; k++) off[p * 3 + k] = srgbToLinear(base[i + k]) - srgbToLinear(det[i + k]);
+      has[p] = 1;
+      nWater++;
+    } else if (msk[i] <= 80) { // 整格都是陸地
+      for (let k = 0; k < 3; k++) {
+        lb[k] += srgbToLinear(base[i + k]);
+        ld[k] += srgbToLinear(det[i + k]);
+      }
+      nLand++;
+    }
+  }
+  let water = null;
+  if (nWater >= 8) {
+    fillGaps(off, has, W, H);
+    // 存成半精度浮點小圖（色差可能是負的）；圖的第 0 列在南邊，canvas 的第 0 列在北邊，所以上下顛倒
+    const data = new Uint16Array(W * H * 4);
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        const p = y * W + x, o = ((H - 1 - y) * W + x) * 4;
+        for (let k = 0; k < 3; k++) data[o + k] = THREE.DataUtils.toHalfFloat(off[p * 3 + k]);
+        data[o + 3] = THREE.DataUtils.toHalfFloat(1);
+      }
+    water = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.HalfFloatType);
+    water.magFilter = water.minFilter = THREE.LinearFilter;
+    water.needsUpdate = true;
+  }
+  return {
+    water,
+    land: nLand >= 8 ? lb.map((b, k) => THREE.MathUtils.clamp(b / Math.max(ld[k], 1e-4), 0.35, 6)) : null,
+  };
+}
+
+function loadDetail(t) {
+  const id = ++detail.reqId;
+  detail.pendingKey = t.key;
+  const make = () => Object.assign(document.createElement("canvas"), { width: t.cols * TILE, height: ROWS * TILE });
+  const day = make(), mask = make();
+  const dctx = day.getContext("2d"), mctx = mask.getContext("2d");
+  const jobs = [];
+  for (let i = 0; i < t.cols; i++)
+    for (let j = 0; j < ROWS; j++) {
+      const col = (t.col0 + i) % t.totalCols, row = t.row0 + j;
+      // 某塊載入失敗就留透明，著色器會在那裡改用原本的貼圖
+      jobs.push(tileImage(`${GIBS}/BlueMarble_NextGeneration/default/500m/${t.L}/${row}/${col}.jpeg`).then((img) => dctx.drawImage(img, i * TILE, j * TILE), () => {}));
+      jobs.push(tileImage(`${GIBS}/OSM_Land_Water_Map/default/250m/${t.L}/${row}/${col}.png`).then((img) => mctx.drawImage(img, i * TILE, j * TILE), () => {}));
+    }
+  Promise.all(jobs).then(() => {
+    if (id !== detail.reqId) return; // 已經換到別的地方了
+    const tex = (c, srgb) => {
+      const x = new THREE.CanvasTexture(c);
+      x.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      x.anisotropy = aniso;
+      return x;
+    };
+    const old = [eu.detailDay.value, eu.detailMask.value];
+    eu.detailDay.value = tex(day, true);
+    eu.detailMask.value = tex(mask, false);
+    old.forEach((x) => x?.dispose());
+    eu.detailBox.value.set((t.col0 * t.deg) / 360, (180 - (t.row0 + ROWS) * t.deg) / 180, (t.cols * t.deg) / 360, (ROWS * t.deg) / 180);
+    eu.detailLod.value = Math.max(0, Math.log2(TILE / t.deg / (4096 / 360)));
+    const pc = patchColors(t, day, mask);
+    eu.detailWater.value?.dispose();
+    eu.detailWater.value = pc.water;
+    eu.detailLand.value.set(...(pc.land || [1, 1, 1]));
+    eu.detailOk.value.set(pc.water ? 1 : 0, pc.land ? 1 : 0);
+    detail.shownKey = t.key;
+  });
+}
+
+function updateDetail(dt) {
+  detail.timer += dt;
+  if (detail.timer > 0.25) {
+    detail.timer = 0;
+    const t = detailTarget();
+    detail.want = !!t;
+    // 鏡頭停下來（連續兩次檢查都要同一組圖磚）才下載，飛行途中不浪費流量
+    if (t && t.key !== detail.shownKey && t.key !== detail.pendingKey) {
+      if (t.key === detail.candidate) {
+        if (++detail.stable >= 2) loadDetail(t);
+      } else {
+        detail.candidate = t.key;
+        detail.stable = 0;
+      }
+    }
+  }
+  const target = detail.want && detail.shownKey ? 1 : 0;
+  eu.detailMix.value += (target - eu.detailMix.value) * Math.min(1, dt * 4);
+}
+
 // 雲：白天有一層淡淡的雲；晚上幾乎透明，讓城市燈火透出來
 const clouds = new THREE.Mesh(
   new THREE.SphereGeometry(R * 1.006, 192, 96),
@@ -150,6 +396,7 @@ const clouds = new THREE.Mesh(
         float d = texture2D(cloudMap, vUv).r;
         float daylight = smoothstep(-0.12, 0.15, mu);
         float alpha = smoothstep(0.12, 0.85, d) * mix(0.08, 0.72, daylight);
+        alpha *= mix(0.3, 1.0, smoothstep(1.12, 1.9, length(cameraPosition))); // 拉近時雲變淡，看得到地面
         float lit = max(mu, 0.0) * 0.9 + smoothstep(-0.1, 0.1, mu) * 0.1;
         vec3 col = vec3(0.88, 0.93, 1.0) * (lit * 2.0 + 0.01);
         col *= mix(vec3(1.0), vec3(1.3, 0.72, 0.48), (1.0 - smoothstep(0.0, 0.3, mu)) * 0.8);
@@ -520,6 +767,7 @@ function frame() {
     me.userData.ring.material.opacity = 1 - ph;
   }
   clouds.rotation.y += dt * 0.0035;
+  updateDetail(dt);
 
   updateHover();
   renderer.render(scene, camera);
