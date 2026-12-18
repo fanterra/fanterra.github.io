@@ -7,6 +7,6 @@
 // 這把 key 本來就是公開用的（瀏覽器會看到），可以放心 commit。
 // 千萬不要放 service_role / secret key！
 
-export const SUPABASE_URL = "";
-export const SUPABASE_KEY = "";
+export const SUPABASE_URL = "https://lqxbaggvciirfncrbczs.supabase.co";
+export const SUPABASE_KEY = "sb_publishable_qBFrfPk8PCrESbDr6QInDQ_nDCn4gAI";
 export const BUCKET = "photos";
