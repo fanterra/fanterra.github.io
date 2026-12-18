@@ -540,9 +540,10 @@ $("btn-gallery").addEventListener("click", () => ($("gallery").hidden = !$("gall
 document.querySelector("[data-close='gallery']").addEventListener("click", () => ($("gallery").hidden = true));
 
 // ----- 重新整理 -----
-$("btn-refresh").addEventListener("click", () => {
-  $("btn-refresh").classList.add("spinning");
-  $("btn-refresh").disabled = true;
+// 用 ?. ：瀏覽器若還快取著舊版 index.html（沒有這顆按鈕），也不會讓整支程式出錯
+$("btn-refresh")?.addEventListener("click", (e) => {
+  e.currentTarget.classList.add("spinning");
+  e.currentTarget.disabled = true;
   location.reload();
 });
 
