@@ -67,6 +67,13 @@ drop policy if exists "users delete own photos" on public.photos;
 create policy "users delete own photos" on public.photos
   for delete to authenticated using (user_id = auth.uid() or public.is_admin());
 
+-- 設定暱稱時，自己沒填名字的照片會改成顯示暱稱。只能改「名字」這一欄
+revoke update on public.photos from anon, authenticated;
+grant update (author) on public.photos to authenticated;
+drop policy if exists "users rename own photos" on public.photos;
+create policy "users rename own photos" on public.photos
+  for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
+
 -- 新照片即時出現在其他人的畫面上
 do $$ begin
   alter publication supabase_realtime add table public.photos;
@@ -146,6 +153,13 @@ create policy "delete comments" on public.comments
   for delete to authenticated
   using (user_id = auth.uid() or public.is_admin()
          or exists (select 1 from public.photos p where p.id = photo_id and p.user_id = auth.uid()));
+
+-- 設定暱稱時，自己的留言也改成顯示暱稱。只能改「名字」這一欄
+revoke update on public.comments from anon, authenticated;
+grant update (author) on public.comments to authenticated;
+drop policy if exists "users rename own comments" on public.comments;
+create policy "users rename own comments" on public.comments
+  for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
 
 -- 4) 設定管理員 ---------------------------------------------------------------
 -- 先用那個 Google 帳號登入網站一次，再把下面這行的 email 換掉、拿掉開頭的 -- 執行。

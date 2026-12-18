@@ -857,21 +857,48 @@ $("btn-signout").addEventListener("click", async () => {
 
 // 點頭像設定暱稱
 const profileDialog = $("profile-dialog");
-$("btn-profile").addEventListener("click", () => {
+function openProfile() {
   const u = store?.user;
   if (!u) return;
   // 以前的版本把顯示名稱存在這台瀏覽器；還沒設暱稱的話先帶入它
   $("nickname").value = u.nickname || localStorage.getItem("fanterra.author") || "";
   $("profile-error").hidden = true;
   profileDialog.showModal();
+}
+$("btn-profile").addEventListener("click", openProfile);
+// 留言、上傳前還沒有暱稱：先請他設定，設好才繼續
+let nicknameWait = null;
+function ensureNickname() {
+  if (!store?.shared || !store.user || store.user.nickname) return Promise.resolve(true);
+  openProfile();
+  return new Promise((resolve) => (nicknameWait = resolve));
+}
+profileDialog.addEventListener("close", () => {
+  nicknameWait?.(!!store?.user?.nickname);
+  nicknameWait = null;
 });
+// 換暱稱後，畫面上自己沒填名字（或用舊暱稱）的照片、留言跟著換
+function renameMine(old, nick) {
+  const me = store?.user?.id;
+  if (!me || old === nick) return;
+  const match = (x) => x.userId === me && (!x.author || x.author === old);
+  for (const p of photos) if (match(p)) p.author = nick;
+  for (const c of comments) if (match(c)) c.author = nick;
+  renderGallery();
+  if (viewer.open && viewing) {
+    $("viewer-author").textContent = viewing.author || "匿名";
+    renderComments();
+  }
+}
 $("profile-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const btn = $("profile-save");
   const nickname = $("nickname").value.trim().slice(0, 40);
   btn.disabled = true;
   try {
+    const old = store.user?.nickname || "";
     await store.setNickname(nickname);
+    renameMine(old, nickname);
     localStorage.removeItem("fanterra.author");
     profileDialog.close();
     toast(nickname ? `暱稱已設為「${nickname}」` : "已清除暱稱");
@@ -991,7 +1018,7 @@ function renderCommentForm() {
   $("comment-form").hidden = needLogin;
   $("comment-login").hidden = !needLogin;
   const nick = store?.user?.nickname;
-  $("comment-input").placeholder = nick ? `以「${nick}」留言…` : store?.user ? "匿名留言…" : "留言…";
+  $("comment-input").placeholder = nick ? `以「${nick}」留言…` : "留言…";
 }
 function showCommentError(msg) {
   $("comment-error").textContent = msg;
@@ -1019,6 +1046,7 @@ $("comment-form").addEventListener("submit", async (e) => {
   const body = input.value.trim().slice(0, 300);
   const photo = viewing;
   if (!body || !photo) return;
+  if (!(await ensureNickname())) return;
   const btn = $("comment-send");
   btn.disabled = true;
   showCommentError("");
@@ -1167,8 +1195,8 @@ $("btn-upload").addEventListener("click", () => {
   if (store.requiresLogin && !store.user) return $("login-dialog").showModal();
   const nick = store.user?.nickname || "";
   $("author").value = "";
-  $("author").placeholder = nick || "匿名";
-  $("author-hint").textContent = nick ? `沒填的話會用你的暱稱「${nick}」` : store.user ? "沒填就顯示「匿名」。點右上角的頭像可以設定暱稱" : "沒填就顯示「匿名」";
+  $("author").placeholder = nick || (store.shared ? "" : "匿名");
+  $("author-hint").textContent = nick ? `沒填的話會用你的暱稱「${nick}」` : store.shared ? "" : "沒填就顯示「匿名」";
   dialog.showModal();
 });
 dialog.addEventListener("close", () => { if (!picking) pickMarker.visible = false; });
@@ -1229,6 +1257,7 @@ $("upload-form").addEventListener("submit", async (e) => {
   err.hidden = true;
   if (!file) { err.textContent = "請先選擇一張照片"; err.hidden = false; return; }
   if (!loc) { err.textContent = "請選擇照片的位置"; err.hidden = false; return; }
+  if (!$("author").value.trim() && !(await ensureNickname())) return;
   const btn = $("upload-submit");
   btn.disabled = true;
   btn.textContent = "壓縮中…";
@@ -1236,7 +1265,7 @@ $("upload-form").addEventListener("submit", async (e) => {
     const blob = await compressImage(file, store.shared ? {} : { maxEdge: 1280, quality: 0.8 }); // 示範模式空間很小
     const thumb = store.shared ? await makeThumb(blob).catch(() => null) : null;
     btn.textContent = "上傳中…";
-    // 顯示名稱沒填 → 用暱稱 → 都沒有就是匿名
+    // 顯示名稱沒填 → 用暱稱
     const author = ($("author").value.trim() || store.user?.nickname || "").slice(0, 40);
     const photo = await store.add({ blob, thumb, lat: loc.lat, lon: loc.lon, caption: $("caption").value.trim().slice(0, 280), author });
     addPhoto(photo, true);

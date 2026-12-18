@@ -88,9 +88,21 @@ async function createRemoteStore() {
       await sb.auth.signOut();
     },
     async setNickname(nickname) {
+      const old = user?.nickname || "";
       const { data, error } = await sb.auth.updateUser({ data: { nickname } });
       if (error) throw error;
       user = toUser(data.user);
+      if (nickname !== old) {
+        // 自己沒填名字（或用舊暱稱）的照片、留言改成顯示新暱稱
+        const author = nickname || null;
+        const results = await Promise.all(
+          ["photos", "comments"].flatMap((table) => [
+            sb.from(table).update({ author }).eq("user_id", user.id).is("author", null),
+            sb.from(table).update({ author }).eq("user_id", user.id).in("author", old ? ["", old] : [""]),
+          ])
+        );
+        results.forEach((r) => r.error && console.error(r.error));
+      }
       listeners.forEach((cb) => cb(user));
     },
 
