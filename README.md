@@ -90,8 +90,8 @@ npx serve .        # 或 python -m http.server 8000
 
 ## 授權
 
-地球貼圖：[Solar System Scope](https://www.solarsystemscope.com/textures/)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。
+地球貼圖：[Solar System Scope](https://www.solarsystemscope.com/textures/)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，由 8K 縮成 4K。
 
-台灣界線：內政部國土測繪中心，[政府資料開放授權條款第 1 版](https://data.gov.tw/license)，經 [taiwan-atlas](https://github.com/dkaoster/taiwan-atlas)（MIT，© 2020 Daniel Kao）整理並簡化。
+台灣界線：內政部國土測繪中心 2021 年 [鄉鎮市區界線(TWD97經緯度)](https://data.gov.tw/dataset/7441)，經 [taiwan-atlas](https://github.com/dkaoster/taiwan-atlas)（MIT，© 2020 Daniel Kao）整理並簡化。此開放資料依政府資料開放授權條款 (Open Government Data License) 進行公眾釋出，使用者於遵守本條款各項規定之前提下，得利用之。政府資料開放授權條款：https://data.gov.tw/license （授權規定要有這段聲明，網站的「關於網站」裡也有，不要刪掉）
 
-地名：[Natural Earth](https://www.naturalearthdata.com/)（公有領域）。線上搜尋：[Photon](https://photon.komoot.io/)，資料 © [OpenStreetMap](https://www.openstreetmap.org/copyright) 貢獻者。
+地名：[Natural Earth](https://www.naturalearthdata.com/)（公有領域）。線上搜尋：[Photon](https://photon.komoot.io/)，資料 © [OpenStreetMap](https://www.openstreetmap.org/copyright) 貢獻者。放大時的海岸線用 NASA GIBS 的 OSM_Land_Water_Map，同樣來自 OpenStreetMap。
