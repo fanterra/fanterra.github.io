@@ -297,12 +297,13 @@ fieldset, .field input, .field textarea { min-width: 0; }
 #about h3 { margin: 20px 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
 #about p { margin: 0 0 6px; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 #about .nowrap { white-space: nowrap; }
-#about .fine { font-size: 12px; color: var(--muted); }
 .about-link {
-  display: flex; align-items: center; justify-content: space-between; margin-top: 22px; padding: 14px 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0;
   border-top: 1px solid var(--border); color: inherit; font-size: 15px; text-decoration: none;
 }
+#about p + .about-link { margin-top: 22px; }
 .about-link .ic { width: 18px; height: 18px; color: var(--muted); }
+.about-link span { color: var(--accent-2); overflow-wrap: anywhere; }
 .login-privacy { margin: 12px 0 0; text-align: center; }
 
 .account { position: fixed; top: max(16px, env(safe-area-inset-top)); right: 20px; z-index: 4; }
