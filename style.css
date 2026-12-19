@@ -145,7 +145,7 @@ a { color: var(--accent-2); }
 }
 
 .actions {
-  position: fixed; right: 20px; bottom: max(36px, calc(env(safe-area-inset-bottom) + 20px));
+  position: fixed; right: 20px; bottom: max(20px, calc(env(safe-area-inset-bottom) + 12px));
   display: flex; gap: 10px; white-space: nowrap; justify-content: flex-end;
 }
 .btn {
@@ -273,11 +273,35 @@ fieldset, .field input, .field textarea { min-width: 0; }
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); max-width: calc(100% - 40px);
 }
 
-.credits {
-  position: fixed; left: 0; right: 0; bottom: max(8px, env(safe-area-inset-bottom)); text-align: center;
-  font-size: 11px; color: rgba(148, 163, 196, .7); pointer-events: none;
+/* 關於網站：點左上角標題，從右邊滑出來 */
+#btn-about {
+  font: inherit; letter-spacing: inherit; color: inherit; text-shadow: inherit; cursor: pointer; pointer-events: auto;
+  background: none; border: 0; border-radius: 12px; padding: 4px 8px; margin: -4px -8px;
+  transition: background-color .15s, transform .2s var(--ease-out);
 }
-.credits a { pointer-events: auto; color: inherit; }
+#btn-about:hover { background: rgba(255,255,255,.08); }
+#btn-about:active { transform: scale(.97); }
+#btn-about .ic { width: 16px; height: 16px; margin-left: 2px; color: var(--muted); vertical-align: 0; }
+#about {
+  position: fixed; inset: 0 0 0 auto; margin: 0; width: min(320px, 82%); height: auto; max-height: none; overflow-y: auto;
+  padding: max(18px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) 20px;
+  color: var(--text); background: rgba(12, 18, 32, .88); border: 0; border-left: 1px solid var(--border);
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  transition: transform .36s var(--ease-out), overlay .36s allow-discrete, display .36s allow-discrete;
+}
+#about:not(:popover-open) { transform: translateX(100%); transition-duration: .22s; }
+@starting-style { #about:popover-open { transform: translateX(100%); } }
+#about::backdrop { background: rgba(0, 0, 0, .45); transition: opacity .3s ease, overlay .3s allow-discrete, display .3s allow-discrete; }
+#about:not(:popover-open)::backdrop { opacity: 0; transition-duration: .2s; }
+@starting-style { #about:popover-open::backdrop { opacity: 0; } }
+#about h3 { margin: 20px 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+#about p { margin: 0 0 6px; font-size: 15px; line-height: 1.6; }
+.about-link {
+  display: flex; align-items: center; justify-content: space-between; margin-top: 22px; padding: 14px 0;
+  border-top: 1px solid var(--border); color: inherit; font-size: 15px; text-decoration: none;
+}
+.about-link .ic { width: 18px; height: 18px; color: var(--muted); }
+.login-privacy { margin: 12px 0 0; text-align: center; }
 
 .account { position: fixed; top: max(16px, env(safe-area-inset-top)); right: 20px; z-index: 4; }
 .google-btn { background: #fff; color: #1f1f1f; border-color: transparent; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
@@ -410,7 +434,7 @@ dialog:not([open])::backdrop { background-color: rgba(0, 0, 0, 0); backdrop-filt
 
 @media (prefers-reduced-motion: reduce) {
   .panel, .panel[hidden], dialog, dialog:not([open]) { transform: none; }
-  .panel, .panel[hidden], .toast, .toast[hidden], .pick-hint, .pick-hint[hidden], dialog, dialog:not([open]), dialog::backdrop { transition-duration: .01s; }
+  .panel, .panel[hidden], .toast, .toast[hidden], .pick-hint, .pick-hint[hidden], dialog, dialog:not([open]), dialog::backdrop, #about, #about:not(:popover-open), #about::backdrop { transition-duration: .01s; }
   .toast[hidden] { transform: translate(-50%, 0) scale(1); }
   .pick-hint[hidden] { transform: translate(-50%, 0); }
   #gallery-list li { animation: none; }
@@ -446,7 +470,6 @@ dialog:not([open])::backdrop { background-color: rgba(0, 0, 0, 0); backdrop-filt
   .pick-hint { top: 120px; }
   #author-filter { top: calc(max(16px, env(safe-area-inset-top)) + 62px); }
   body:has(#author-filter:not([hidden])) #gallery { top: auto; max-height: calc(100% - 236px); }
-  .wide-only { display: none; }
 }
 @media (max-width: 390px) {
   .viewer-actions .btn { padding-inline: 5px; gap: 3px; }

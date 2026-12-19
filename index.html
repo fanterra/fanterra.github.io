@@ -67,6 +67,9 @@
       <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
         <path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>
       </symbol>
+      <symbol id="i-next" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m9 5 7 7-7 7"/>
+      </symbol>
       <symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
         <path d="M12 21.2s-6.8-6.1-6.8-11.3a6.8 6.8 0 0 1 13.6 0c0 5.2-6.8 11.3-6.8 11.3Z"/>
         <circle cx="12" cy="9.9" r="2.5"/>
@@ -203,7 +206,7 @@
   </div>
 
   <header class="brand">
-    <h1><img src="favicon.svg" alt="" class="logo">Fanterra</h1>
+    <h1><button type="button" id="btn-about" popovertarget="about" title="關於網站"><img src="favicon.svg" alt="" class="logo">Fanterra<svg class="ic"><use href="#i-next"/></svg></button></h1>
     <p>拖曳旋轉 · 滾輪/雙指縮放 · 點標記看照片</p>
   </header>
 
@@ -350,6 +353,7 @@
     </div>
     <p class="muted">用 Google 帳號登入，就能把照片放到地球上。不用登入也可以看大家的照片。</p>
     <button id="login-google" class="btn wide google-btn big"><svg class="ic"><use href="#i-google"/></svg>用 Google 帳號登入</button>
+    <p class="tiny login-privacy"><a href="privacy.html">隱私權政策</a></p>
   </dialog>
 
   <dialog id="profile-dialog">
@@ -421,8 +425,18 @@
 
   <div id="toast" class="toast" role="status" hidden></div>
 
-  <footer class="credits">
-    地球貼圖：<a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener">Solar System Scope</a>（<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>）、<a href="https://www.earthdata.nasa.gov/engage/open-data-services-software/earthdata-developer-portal/gibs-api" target="_blank" rel="noopener">NASA GIBS</a> · <span class="wide-only">日夜依照真實時間 · </span><a href="privacy.html">隱私權政策</a>
-  </footer>
+  <!-- 點左上角標題從右邊滑出來（貼圖授權要求標示來源；Google 登入要求找得到隱私權政策） -->
+  <aside id="about" popover aria-labelledby="about-title">
+    <div class="panel-head">
+      <h2 id="about-title">關於網站</h2>
+      <button type="button" class="icon-btn" popovertarget="about" popovertargetaction="hide" aria-label="關閉"><svg class="ic"><use href="#i-close"/></svg></button>
+    </div>
+    <h3>地球貼圖</h3>
+    <p><a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener">Solar System Scope</a>（<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>）</p>
+    <p><a href="https://www.earthdata.nasa.gov/engage/open-data-services-software/earthdata-developer-portal/gibs-api" target="_blank" rel="noopener">NASA GIBS</a></p>
+    <h3>日夜</h3>
+    <p>依照真實時間</p>
+    <a class="about-link" href="privacy.html">隱私權政策<svg class="ic"><use href="#i-next"/></svg></a>
+  </aside>
 </body>
 </html>
