@@ -11,8 +11,10 @@ create table if not exists public.photos (
   image_path  text not null check (char_length(image_path) < 200),
   caption     text check (char_length(caption) <= 280),
   author      text check (char_length(author) <= 40),
-  avatar_url  text check (char_length(avatar_url) <= 500)
+  avatar_url  text check (char_length(avatar_url) <= 500),
+  like_count  integer not null default 0 -- 愛心數，由資料庫自己算（見「4) 愛心」）
 );
+alter table public.photos add column if not exists like_count integer not null default 0;
 create index if not exists photos_created_at_idx on public.photos (created_at desc);
 create index if not exists photos_user_created_idx on public.photos (user_id, created_at desc);
 
@@ -48,7 +50,10 @@ grant execute on function public.recent_photo_count() to authenticated;
 grant execute on function public.recent_file_count() to authenticated;
 
 grant select on public.photos to anon, authenticated;
-grant insert, delete on public.photos to authenticated;
+grant delete on public.photos to authenticated;
+-- 新增時只能填這幾欄：上傳時間、愛心數、使用者都由資料庫決定，不能自己亂填（不然可以繞過 24 小時的限制）
+revoke insert on public.photos from anon, authenticated;
+grant insert (lat, lon, caption, author, avatar_url, image_path) on public.photos to authenticated;
 
 -- 所有人（包含沒登入的訪客）都能看照片
 drop policy if exists "photos are public" on public.photos;
@@ -67,9 +72,9 @@ drop policy if exists "users delete own photos" on public.photos;
 create policy "users delete own photos" on public.photos
   for delete to authenticated using (user_id = auth.uid() or public.is_admin());
 
--- 設定暱稱、頭像時，自己的照片跟著換。只能改「名字」和「頭像」這兩欄
+-- 編輯自己的照片（說明、位置），以及換暱稱、頭像時自己的照片跟著換。只能改這幾欄
 revoke update on public.photos from anon, authenticated;
-grant update (author, avatar_url) on public.photos to authenticated;
+grant update (author, avatar_url, caption, lat, lon) on public.photos to authenticated;
 drop policy if exists "users rename own photos" on public.photos;
 create policy "users rename own photos" on public.photos
   for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
@@ -136,7 +141,9 @@ revoke execute on function public.recent_comment_count() from public, anon;
 grant execute on function public.recent_comment_count() to authenticated;
 
 grant select on public.comments to anon, authenticated;
-grant insert, delete on public.comments to authenticated;
+grant delete on public.comments to authenticated;
+revoke insert on public.comments from anon, authenticated;
+grant insert (photo_id, body, author, avatar_url) on public.comments to authenticated;
 
 drop policy if exists "comments are public" on public.comments;
 create policy "comments are public" on public.comments
@@ -161,7 +168,88 @@ drop policy if exists "users rename own comments" on public.comments;
 create policy "users rename own comments" on public.comments
   for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
 
--- 4) 設定管理員 ---------------------------------------------------------------
+-- 4) 愛心 -------------------------------------------------------------------
+-- 每個人對每張照片只能按一次。只讀得到自己按過哪些；總數在 photos.like_count，查不到是誰按的
+create table if not exists public.likes (
+  photo_id    uuid not null references public.photos (id) on delete cascade,
+  user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  primary key (photo_id, user_id)
+);
+create index if not exists likes_user_idx on public.likes (user_id);
+alter table public.likes enable row level security;
+revoke all on public.likes from anon, authenticated;
+grant select, delete on public.likes to authenticated;
+grant insert (photo_id) on public.likes to authenticated;
+
+drop policy if exists "read own likes" on public.likes;
+create policy "read own likes" on public.likes
+  for select to authenticated using (user_id = auth.uid());
+drop policy if exists "add own likes" on public.likes;
+create policy "add own likes" on public.likes
+  for insert to authenticated with check (user_id = auth.uid());
+drop policy if exists "remove own likes" on public.likes;
+create policy "remove own likes" on public.likes
+  for delete to authenticated using (user_id = auth.uid());
+
+create or replace function public.count_like() returns trigger
+language plpgsql security definer set search_path = ''
+as $$ begin
+  if tg_op = 'INSERT' then
+    update public.photos set like_count = like_count + 1 where id = new.photo_id;
+  else
+    update public.photos set like_count = greatest(like_count - 1, 0) where id = old.photo_id;
+  end if;
+  return null;
+end $$;
+revoke execute on function public.count_like() from public, anon, authenticated;
+drop trigger if exists likes_count on public.likes;
+create trigger likes_count after insert or delete on public.likes
+  for each row execute function public.count_like();
+
+-- 5) 檢舉 -------------------------------------------------------------------
+-- 登入的人可以檢舉照片或留言（comment_id 有值 = 檢舉留言），每個人對同一項只能檢舉一次。
+-- 只有管理員讀得到；管理員按「忽略」時 resolved 變成 true。
+create table if not exists public.reports (
+  id          uuid primary key default gen_random_uuid(),
+  created_at  timestamptz not null default now(),
+  user_id     uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  photo_id    uuid not null references public.photos (id) on delete cascade,
+  comment_id  uuid references public.comments (id) on delete cascade,
+  reason      text not null check (reason in ('nudity', 'violence', 'harassment', 'privacy', 'spam', 'other')),
+  resolved    boolean not null default false,
+  unique nulls not distinct (user_id, photo_id, comment_id)
+);
+create index if not exists reports_open_idx on public.reports (created_at desc) where not resolved;
+create index if not exists reports_photo_idx on public.reports (photo_id);
+create index if not exists reports_comment_idx on public.reports (comment_id);
+alter table public.reports enable row level security;
+revoke all on public.reports from anon, authenticated;
+grant select on public.reports to authenticated; -- 下面的規則只讓管理員真的讀到東西
+grant insert (photo_id, comment_id, reason) on public.reports to authenticated;
+grant update (resolved) on public.reports to authenticated;
+
+create or replace function public.recent_report_count() returns integer
+language sql stable security definer set search_path = ''
+as $$ select count(*)::int from public.reports
+      where user_id = auth.uid() and created_at > now() - interval '24 hours' $$;
+revoke execute on function public.recent_report_count() from public, anon;
+grant execute on function public.recent_report_count() to authenticated;
+
+drop policy if exists "signed-in users report" on public.reports;
+create policy "signed-in users report" on public.reports
+  for insert to authenticated
+  with check (user_id = auth.uid() and public.recent_report_count() < 30
+              and (comment_id is null or exists (
+                select 1 from public.comments c where c.id = reports.comment_id and c.photo_id = reports.photo_id)));
+drop policy if exists "admins read reports" on public.reports;
+create policy "admins read reports" on public.reports
+  for select to authenticated using (public.is_admin());
+drop policy if exists "admins resolve reports" on public.reports;
+create policy "admins resolve reports" on public.reports
+  for update to authenticated using (public.is_admin()) with check (public.is_admin());
+
+-- 6) 設定管理員 ---------------------------------------------------------------
 -- 先用那個 Google 帳號登入網站一次，再把下面這行的 email 換掉、拿掉開頭的 -- 執行。
 -- 注意：這個檔案在公開的 GitHub 上，不要把真的 email 存進這裡。
 -- insert into public.admins (user_id) select id from auth.users where lower(email) = lower('你的帳號@gmail.com') on conflict do nothing;

@@ -86,7 +86,7 @@ export async function readGps(file) {
   try {
     const exifr = await import("https://cdn.jsdelivr.net/npm/exifr@7/dist/lite.esm.mjs");
     const gps = await (exifr.gps || exifr.default.gps)(file);
-    if (gps && Number.isFinite(gps.latitude) && Number.isFinite(gps.longitude)) {
+    if (gps && Number.isFinite(gps.latitude) && Number.isFinite(gps.longitude) && (gps.latitude || gps.longitude)) { // 0, 0 是沒定位到的相機寫的
       return { lat: gps.latitude, lon: gps.longitude };
     }
   } catch { /* 沒有 GPS 或讀取失敗就算了 */ }

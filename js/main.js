@@ -438,6 +438,10 @@ const clouds = new THREE.Mesh(
 );
 scene.add(clouds);
 
+// 拉近台灣時的縣市界線和名稱（另外載入：就算這個檔案出問題，地球還是能用）
+let taiwan = null;
+import("./taiwan.js").then((m) => (taiwan = m.createTaiwan({ scene, camera, toVec: latLonToVec })), console.error);
+
 // 大氣光暈：依視線離地心最近的高度做指數衰減（跟 Blender 版本同樣的想法）
 const ATMO = 1.1;
 const atmosphere = new THREE.Mesh(
@@ -566,6 +570,7 @@ function makeCluster() {
   const badge = new THREE.Sprite(new THREE.SpriteMaterial({ toneMapped: false, depthWrite: false }));
   badge.position.y = 0.04;
   badge.scale.setScalar(0.042);
+  badge.renderOrder = 2; // 蓋在縣市名稱上面
   const hit = new THREE.Mesh(clusterHitGeo, hitMat);
   hit.userData.cluster = g;
   g.add(new THREE.Mesh(pinGeo, pinMat), badge, hit);
@@ -589,7 +594,9 @@ function recluster(s) {
   const cells = new Map();
   const groups = [];
   for (const g of markers.values()) {
-    g.visible = true;
+    const photo = g.userData.hit.userData.photo;
+    g.visible = matchesFilter(photo) && !(picking && editing?.id === photo.id);
+    if (!g.visible) continue;
     if (g.position.dot(camera.position) <= R * R) continue; // 在地球背面
     tmpV.copy(g.position).multiplyScalar(1 + 0.034 * s).project(camera);
     const x = ((tmpV.x + 1) / 2) * innerWidth, y = ((1 - tmpV.y) / 2) * innerHeight;
@@ -717,7 +724,7 @@ function hitTest(clientX, clientY) {
   const rect = canvas.getBoundingClientRect();
   ndc.set(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
-  return raycaster.intersectObjects([earth, ...activeHits], false)[0] || null;
+  return raycaster.intersectObjects(picking ? [earth] : [earth, ...activeHits], false)[0] || null;
 }
 
 let picking = false;
@@ -796,6 +803,7 @@ function frame() {
   }
   clouds.rotation.y += dt * 0.0035;
   updateDetail(dt);
+  taiwan?.update(dt);
 
   updateHover();
   renderer.render(scene, camera);
@@ -813,8 +821,14 @@ let store = null;
 let photos = [];
 
 let toastTimer;
+function placeToast() {
+  // 原生視窗在最上層，單靠 z-index 蓋不過去。關掉子視窗後也要跟著回到父視窗。
+  const parent = document.activeElement?.closest("dialog[open]") || document.querySelector("dialog[open]") || document.body;
+  if ($("toast").parentElement !== parent) parent.append($("toast"));
+}
 function toast(msg, ms = 3200) {
   const el = $("toast");
+  placeToast();
   el.textContent = msg;
   el.hidden = false;
   clearTimeout(toastTimer);
@@ -848,12 +862,32 @@ $("btn-locate").addEventListener("click", async () => {
 });
 
 for (const d of document.querySelectorAll("dialog")) {
+  d.addEventListener("close", placeToast);
+  d.addEventListener("focusin", () => { if (!$("toast").hidden) placeToast(); });
   d.addEventListener("click", (e) => { if (e.target === d) d.close(); }); // 點背景關閉
   d.querySelector("[data-close-dialog]")?.addEventListener("click", () => d.close());
 }
 
 // ----- 帳號（Google 登入） -----
+function askLogin(action) {
+  const login = $("login-dialog");
+  login.querySelector("h2").textContent = `登入後才能${action}`;
+  login.querySelector("p").hidden = action !== "上傳";
+  login.showModal();
+}
 function renderAccount() {
+  // 登入回呼裡先讓 Supabase 結束這次工作，再讀取個人資料。
+  setTimeout(refreshLiked, 0);
+  if ($("btn-reports")) {
+    $("btn-reports").hidden = !store?.user || !store.isAdmin;
+    if (!$("btn-reports").hidden) setTimeout(refreshReports, 0);
+    else {
+      reportsRequest++;
+      $("reports-dialog")?.close();
+      $("reports-list")?.replaceChildren();
+      $("reports-count").hidden = true;
+    }
+  }
   if (!store?.requiresLogin) return;
   $("account").hidden = false;
   const u = store.user;
@@ -863,7 +897,8 @@ function renderAccount() {
     $("me-name").textContent = u.name;
     $("me-avatar").src = u.avatar || "favicon.svg";
   }
-  if (viewer.open) {
+  if (viewing) {
+    renderViewerMeta(viewing);
     renderCommentForm();
     renderComments();
   }
@@ -945,9 +980,7 @@ function updateMine(before) {
   }
   renderGallery();
   if (viewer.open && viewing) {
-    $("viewer-author").textContent = viewing.author || "匿名";
-    $("viewer-avatar").hidden = !viewing.avatar;
-    if (viewing.avatar) $("viewer-avatar").src = viewing.avatar;
+    renderViewerMeta(viewing);
     renderComments();
   }
 }
@@ -979,18 +1012,13 @@ viewerImg.addEventListener("load", () => {
   viewerImg.parentElement.classList.remove("loading");
 });
 async function openViewer(photo) {
+  if (!matchesFilter(photo)) clearFilter();
   viewing = photo;
   // 先藏起上一張，等新照片載入後淡入
   viewerImg.classList.remove("loaded");
   viewerImg.parentElement.classList.add("loading");
   viewerImg.src = photo.url;
-  $("viewer-caption").textContent = photo.caption || "（沒有說明）";
-  $("viewer-author").textContent = photo.author || "匿名";
-  $("viewer-avatar").hidden = !photo.avatar;
-  if (photo.avatar) $("viewer-avatar").src = photo.avatar;
-  $("viewer-date").textContent = ` · ${fmtWhen(photo.createdAt)}`;
-  $("viewer-loc").textContent = fmtLatLon(photo);
-  $("viewer-delete").hidden = !store?.canDelete(photo);
+  renderViewerMeta(photo);
   loadComments(photo);
   if (viewer.open) return;
   // 照片通常很快就載好：稍等一下（最多 0.35 秒）讓視窗一打開就是完整的照片，不會先空白再跳動
@@ -1002,13 +1030,27 @@ async function openViewer(photo) {
   }
   viewer.showModal();
 }
+function renderViewerMeta(photo) {
+  $("viewer-caption").textContent = photo.caption || "（沒有說明）";
+  $("viewer-author").textContent = photo.author || "匿名";
+  $("viewer-avatar").hidden = !photo.avatar;
+  if (photo.avatar) $("viewer-avatar").src = photo.avatar;
+  $("viewer-date").textContent = ` · ${fmtWhen(photo.createdAt)}`;
+  $("viewer-loc").textContent = fmtLatLon(photo);
+  $("viewer-delete").hidden = !store?.canDelete(photo);
+  if ($("viewer-person")) $("viewer-person").disabled = !canFilter(photo);
+  if ($("viewer-edit")) $("viewer-edit").hidden = !store?.canEdit?.(photo);
+  if ($("viewer-report")) $("viewer-report").hidden = !store?.canReport?.(photo);
+  renderLike();
+}
 $("viewer-delete").addEventListener("click", async () => {
+  const photo = viewing;
   const others = viewing && store?.user && viewing.userId && viewing.userId !== store.user.id;
   if (!viewing || !confirm(others ? "這不是你的照片。確定要刪除嗎？" : "確定要刪除這張照片嗎？")) return;
   try {
-    await store.remove(viewing);
-    removePhoto(viewing.id);
-    viewer.close();
+    await store.remove(photo);
+    removePhoto(photo.id);
+    if (store.isAdmin) refreshReports();
     toast("已刪除");
   } catch (e) {
     toast("刪除失敗：" + (e.message || e), 6000);
@@ -1043,14 +1085,192 @@ async function copyLink(p, labelEl) {
       return;
     }
   }
-  // 照片視窗打開時，畫面底部的提示會被視窗蓋住，所以直接改按鈕上的字
+  // 手機上長文字會佔掉圖示的空間
   if (labelEl) {
+    $("viewer-share").classList.add("copied");
     labelEl.textContent = "已複製連結";
     clearTimeout(labelEl._t);
-    labelEl._t = setTimeout(() => (labelEl.textContent = "分享"), 1800);
+    labelEl._t = setTimeout(() => {
+      labelEl.textContent = "分享";
+      $("viewer-share").classList.remove("copied");
+    }, 1800);
   } else toast("已複製連結");
 }
 $("viewer-share").addEventListener("click", () => viewing && copyLink(viewing, $("viewer-share-label")));
+
+// ----- 喜歡 -----
+let liked = new Set(), likedRequest = 0, likedUser, loadingLikes = false;
+const pendingLikes = new Map();
+async function refreshLiked() {
+  const request = ++likedRequest;
+  if (request === 1 || likedUser !== store.user?.id) {
+    likedUser = store.user?.id;
+    loadingLikes = !!store.user || !store.requiresLogin;
+    liked.clear();
+    pendingLikes.clear();
+    renderLike();
+  }
+  try {
+    const ids = await store.listLiked?.();
+    if (request !== likedRequest || !ids) return;
+    liked = ids;
+  } catch (e) {
+    if (request === likedRequest) toast(e.message);
+  } finally {
+    if (request === likedRequest) {
+      loadingLikes = false;
+      renderLike();
+    }
+  }
+}
+function renderLike() {
+  const btn = $("viewer-like");
+  if (!btn || !viewing) return;
+  btn.hidden = !store?.setLiked;
+  btn.disabled = loadingLikes;
+  const pending = pendingLikes.get(viewing.id);
+  btn.setAttribute("aria-pressed", String(pending?.on ?? liked.has(viewing.id)));
+  const count = pending?.count ?? viewing.likes ?? 0;
+  $("like-count").textContent = count || "";
+}
+$("viewer-like")?.addEventListener("animationend", (e) => e.currentTarget.classList.remove("bounce"));
+$("viewer-like")?.addEventListener("click", async () => {
+  const photo = viewing;
+  if (!photo || !store?.setLiked || loadingLikes || pendingLikes.has(photo.id)) return;
+  if (store.requiresLogin && !store.user) return askLogin("按讚");
+  const on = !liked.has(photo.id);
+  // 暫時只改顯示值，避免即時通知比寫入回覆先到時又加一次。
+  const pending = { on, count: Math.max(0, (photo.likes || 0) + (on ? 1 : -1)) };
+  pendingLikes.set(photo.id, pending);
+  $("viewer-like").classList.add("bounce");
+  renderLike();
+  try {
+    await store.setLiked?.(photo, on);
+    if (pendingLikes.get(photo.id) !== pending) return;
+    if (on) liked.add(photo.id);
+    else liked.delete(photo.id);
+    photo.likes = pending.count;
+    likedRequest++;
+  } catch (e) {
+    if (pendingLikes.get(photo.id) === pending) toast(e.message);
+  } finally {
+    if (pendingLikes.get(photo.id) === pending) pendingLikes.delete(photo.id);
+    renderLike();
+  }
+});
+
+// ----- 檢舉 -----
+let reportTarget = null;
+function openReport(photo, comment = null) {
+  if (!$("report-dialog") || !store?.canReport?.(comment || photo)) return;
+  if (!store.user) return askLogin("檢舉");
+  reportTarget = { photo, comment };
+  $("report-title").textContent = comment ? "檢舉留言" : "檢舉照片";
+  $("report-form").reset();
+  $("report-send").disabled = true;
+  $("report-dialog").showModal();
+}
+$("viewer-report")?.addEventListener("click", () => viewing && openReport(viewing));
+$("report-form")?.addEventListener("change", () => {
+  $("report-send").disabled = !$("report-form").elements.reason.value || reportTarget.busy;
+});
+$("report-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const target = reportTarget;
+  const reason = e.currentTarget.elements.reason.value;
+  if (!reason || !target || target.busy || !store?.report) return;
+  target.busy = $("report-send").disabled = true;
+  try {
+    const result = await store.report?.({ photo: target.photo, comment: target.comment, reason });
+    if (reportTarget === target) $("report-dialog").close();
+    toast(result === "already" ? "你已經檢舉過了" : "已檢舉");
+  } catch (err) {
+    if (reportTarget === target) target.busy = $("report-send").disabled = false;
+    toast(err.message);
+  }
+});
+
+let reportsRequest = 0;
+async function refreshReports() {
+  if (!store?.user || !store.isAdmin || !$("btn-reports")) return;
+  const request = ++reportsRequest;
+  try {
+    const items = await store.listReports?.();
+    if (!items || request !== reportsRequest || !store.isAdmin) return;
+    const badge = $("reports-count");
+    badge.hidden = !items.length;
+    badge.textContent = items.length;
+    const list = $("reports-list");
+    list.replaceChildren(...items.map(reportRow));
+    if (!items.length) list.textContent = "沒有檢舉";
+  } catch (e) {
+    if (request === reportsRequest && store.isAdmin) toast(e.message);
+  }
+}
+function reportRow(item) {
+  const { photo, comment, reasons } = item;
+  const row = document.createElement("article");
+  const img = document.createElement("img");
+  img.alt = "";
+  img.loading = "lazy";
+  img.src = photo.thumb || photo.url;
+  img.addEventListener("error", () => (img.src = photo.url), { once: true });
+  const info = document.createElement("div");
+  const who = document.createElement("p");
+  who.textContent = `${comment ? "留言" : "照片"} · ${(comment || photo).author || "匿名"}`;
+  const text = document.createElement("p");
+  text.textContent = comment ? comment.body : photo.caption || "（沒有說明）";
+  const why = document.createElement("p");
+  why.className = "muted";
+  why.textContent = reasons.map((r) => `${r.reason} ${r.count} 人`).join("、");
+  info.append(who, text, why);
+  const actions = document.createElement("div");
+  actions.className = "row";
+  for (const label of ["查看", "刪除", "忽略"]) {
+    const btn = document.createElement("button");
+    btn.className = label === "刪除" ? "btn small danger" : "btn small";
+    btn.textContent = label;
+    btn.addEventListener("click", async () => {
+      if (!store.isAdmin) return;
+      if (label === "查看") {
+        $("reports-dialog").close();
+        const current = photos.find((p) => p.id === photo.id) || photo;
+        if (!matchesFilter(current)) clearFilter();
+        $("gallery").hidden = true;
+        flyTo(current, 1.6);
+        setTimeout(() => {
+          if (store.isAdmin && !picking && !document.querySelector("dialog[open]")) openViewer(current);
+        }, 1500);
+        return;
+      }
+      if (label === "刪除" && !confirm(comment ? "確定要刪除這則留言嗎？" : "確定要刪除這張照片嗎？")) return;
+      for (const b of actions.children) b.disabled = true;
+      try {
+        if (label === "忽略") await store.dismissReports?.(item);
+        else if (comment) {
+          await store.removeComment(comment);
+          removeCommentFromView(comment);
+        } else {
+          await store.remove(photo);
+          removePhoto(photo.id);
+        }
+        await refreshReports();
+      } catch (e) {
+        toast(e.message);
+      } finally {
+        for (const b of actions.children) b.disabled = false;
+      }
+    });
+    actions.append(btn);
+  }
+  row.append(img, info, actions);
+  return row;
+}
+$("btn-reports")?.addEventListener("click", () => {
+  if (!store?.isAdmin) return;
+  $("reports-dialog")?.showModal();
+  refreshReports();
+});
 
 // ----- 留言 -----
 let comments = [];
@@ -1062,6 +1282,10 @@ function timeAgo(iso) {
   if (s < 86400) return `${Math.floor(s / 3600)} 小時前`;
   if (s < 86400 * 7) return `${Math.floor(s / 86400)} 天前`;
   return new Date(iso).toLocaleDateString("zh-TW");
+}
+function removeCommentFromView(c) {
+  comments = comments.filter((x) => x.id !== c.id);
+  renderComments();
 }
 function renderComments() {
   const photo = viewing;
@@ -1081,12 +1305,22 @@ function renderComments() {
       head.className = "c-head";
       const name = document.createElement("b");
       name.textContent = c.author || "匿名";
-      head.append(name, timeAgo(c.createdAt));
+      head.append(personButton(name, c), timeAgo(c.createdAt));
       const text = document.createElement("p");
       text.className = "c-text";
       text.textContent = c.body;
       main.append(head, text);
-      li.append(img, main);
+      li.append(personButton(img, c), main);
+      if (photo && $("report-dialog") && store?.canReport?.(c)) {
+        const flag = document.createElement("button");
+        flag.type = "button";
+        flag.className = "icon-btn c-del";
+        flag.title = "檢舉留言";
+        flag.setAttribute("aria-label", flag.title);
+        flag.append($("viewer-report").firstElementChild.cloneNode(true));
+        flag.addEventListener("click", () => openReport(photo, c));
+        li.append(flag);
+      }
       if (photo && store?.canDeleteComment(c, photo)) {
         const del = document.createElement("button");
         del.type = "button";
@@ -1098,8 +1332,8 @@ function renderComments() {
           if (!confirm("確定要刪除這則留言嗎？")) return;
           try {
             await store.removeComment(c);
-            comments = comments.filter((x) => x.id !== c.id);
-            renderComments();
+            removeCommentFromView(c);
+            if (store.isAdmin) refreshReports();
           } catch (e) {
             showCommentError("刪除失敗：" + (e.message || e));
           }
@@ -1163,18 +1397,68 @@ $("comment-form").addEventListener("submit", async (e) => {
 });
 $("comment-login").addEventListener("click", () => signIn());
 
+// ----- 只看同一個顯示名稱的照片 -----
+let authorFilter = null;
+const canFilter = (x) => !!($("author-filter") && x.userId && x.author?.trim() && x.author !== "匿名");
+const sameAuthor = (p, x) => p.userId === x.userId && p.author === x.author;
+const matchesFilter = (p) => !authorFilter || sameAuthor(p, authorFilter);
+function personButton(content, x) {
+  if (!canFilter(x)) return content;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "person";
+  btn.setAttribute("aria-label", `${x.author} 的照片`);
+  btn.append(content);
+  btn.addEventListener("click", () => filterBy(x));
+  return btn;
+}
+function filterBy(x) {
+  if (!x || !canFilter(x)) return;
+  const latest = photos.find((p) => sameAuthor(p, x));
+  if (!latest) return toast("這個人還沒有照片");
+  // 只記下當下的名字，避免個人資料變動時把不同署名串在一起。
+  authorFilter = { userId: x.userId, author: x.author };
+  viewer.close();
+  $("gallery").hidden = true;
+  galleryOnly = null;
+  renderGallery();
+  flyTo(latest, 3.2);
+}
+function clearFilter() {
+  authorFilter = galleryOnly = null;
+  renderGallery();
+}
+$("viewer-person")?.addEventListener("click", () => filterBy(viewing));
+$("filter-clear")?.addEventListener("click", clearFilter);
+
 // ----- 照片列表 -----
 let galleryOnly = null; // 只列出某個地點的照片時：那些照片的 id
 function renderGallery() {
-  let list = galleryOnly ? photos.filter((p) => galleryOnly.has(p.id)) : photos;
+  let all = authorFilter ? photos.filter(matchesFilter) : photos;
+  if (authorFilter && !all.length) {
+    authorFilter = galleryOnly = null;
+    all = photos;
+  }
+  if ($("author-filter")) $("author-filter").hidden = !authorFilter;
+  if (authorFilter) {
+    $("filter-name").textContent = authorFilter.author;
+    $("filter-avatar").src = all[0].avatar || "favicon.svg";
+    $("filter-count").textContent = `${all.length} 張`;
+  }
+  let list = galleryOnly ? all.filter((p) => galleryOnly.has(p.id)) : all;
   if (galleryOnly && !list.length) {
     galleryOnly = null;
-    list = photos;
+    list = all;
   }
   const here = !!galleryOnly;
-  $("photo-count").textContent = photos.length;
+  $("photo-count").textContent = all.length;
   const title = $("gallery-title"); // ?. ：舊版快取的 index.html 沒有這個 id
-  if (title) title.textContent = here ? `這裡有 ${list.length} 張照片` : "最新照片";
+  if (title && authorFilter) {
+    const name = document.createElement("span"), count = document.createElement("b");
+    name.textContent = authorFilter.author;
+    count.textContent = ` 的 ${list.length} 張照片`;
+    title.replaceChildren(name, count);
+  } else if (title) title.textContent = here ? `這裡有 ${list.length} 張照片` : "最新照片";
   $("gallery-empty").hidden = list.length > 0;
   $("gallery-list").replaceChildren(
     ...list.slice(0, 100).map((p) => {
@@ -1211,7 +1495,9 @@ function renderGallery() {
         if (here) return openViewer(p); // 已經在那個地點了
         flyTo(p, 1.6);
         if (matchMedia("(max-width: 600px)").matches) $("gallery").hidden = true;
-        setTimeout(() => openViewer(p), 1500);
+        setTimeout(() => {
+          if (!picking && matchesFilter(p) && markers.has(p.id) && !document.querySelector("dialog[open]")) openViewer(p);
+        }, 1500);
       });
       const s = document.createElement("button");
       s.type = "button";
@@ -1232,7 +1518,32 @@ function addPhoto(p, pop) {
   addMarker(p, pop);
   renderGallery();
 }
+function applyPhoto(next) {
+  // 標記、列表按鈕和視窗都持有原物件，保留參照就不必重載照片或留言。
+  const marker = markers.get(next.id);
+  const photo = marker?.userData.hit.userData.photo || (viewing?.id === next.id ? viewing : null);
+  if (!photo) return;
+  const moved = photo.lat !== next.lat || photo.lon !== next.lon;
+  const changed = moved || photo.caption !== next.caption || photo.author !== next.author || photo.avatar !== next.avatar;
+  const pending = pendingLikes.get(photo.id);
+  if (pending && next.likes !== photo.likes) pending.count = next.likes;
+  Object.assign(photo, next);
+  if (marker && moved) orient(marker, photo.lat, photo.lon);
+  if (changed) renderGallery();
+  if (viewing?.id === photo.id) {
+    viewing = photo;
+    if (changed) renderViewerMeta(photo);
+    else renderLike();
+  }
+}
 function removePhoto(id) {
+  if (viewing?.id === id) {
+    viewing = null;
+    $("report-dialog")?.close();
+    $("edit-dialog")?.close();
+    if (picking && pickDialog === $("edit-dialog")) endPick();
+    viewer.close();
+  }
   photos = photos.filter((p) => p.id !== id);
   removeMarker(id);
   renderGallery();
@@ -1274,22 +1585,134 @@ $("btn-refresh")?.addEventListener("click", async (e) => {
   location.reload();
 });
 
+// ----- 搜尋地點 -----
+const searchDialog = $("search-dialog"), searchInput = $("search-input");
+let searchRequest = 0, selectedPlace = -1, composing = false;
+function sizeSearch() {
+  if (!searchDialog?.open) return;
+  // Android 的鍵盤通常只縮小可見區域，版面高度不會變。
+  const height = window.visualViewport?.height || innerHeight;
+  searchDialog.style.setProperty("--available", `${Math.max(60, height - 146)}px`);
+}
+window.visualViewport?.addEventListener("resize", sizeSearch);
+$("btn-search")?.addEventListener("click", () => {
+  if (!searchDialog) return;
+  $("gallery").hidden = true;
+  searchInput.value = "";
+  searchDialog.showModal();
+  searchInput.focus();
+  sizeSearch();
+  findPlaces(false);
+});
+searchDialog?.addEventListener("close", () => { searchRequest++; composing = false; });
+function addPlace(place) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.textContent = place.name;
+  if (place.detail) {
+    const detail = document.createElement("small");
+    detail.className = "muted";
+    detail.textContent = place.detail;
+    btn.append(detail);
+  }
+  btn.addEventListener("click", () => {
+    searchDialog.close();
+    flyTo(place, place.dist);
+  });
+  $("search-results").append(btn);
+}
+async function findPlaces(online) {
+  const request = ++searchRequest;
+  const q = searchInput.value.trim();
+  selectedPlace = -1;
+  $("search-results").replaceChildren();
+  $("search-credit").hidden = true;
+  const status = $("search-status");
+  status.textContent = q ? "搜尋中…" : "";
+  if (!q) return;
+  try {
+    // 延後載入，地名模組還沒部署好時，地球和照片仍可使用。
+    const { searchPlaces, searchOnline } = await import("./places.js");
+    if (request !== searchRequest) return;
+    const places = await searchPlaces(q);
+    if (request !== searchRequest) return;
+    places.forEach(addPlace);
+    if (online) {
+      const more = await searchOnline(q);
+      if (request !== searchRequest) return;
+      for (const p of more) {
+        // 內建清單已經有的不重複：同名又很近，或座標幾乎一樣
+        const same = (x) => {
+          const d = Math.max(Math.abs(x.lat - p.lat), Math.abs(x.lon - p.lon));
+          return d < 0.001 || (d < 0.2 && x.name.replace(/臺/g, "台") === p.name.replace(/臺/g, "台"));
+        };
+        if (places.some(same)) continue;
+        places.push(p);
+        addPlace(p);
+      }
+      $("search-credit").hidden = !more.length;
+    }
+    status.textContent = places.length ? "" : "找不到";
+  } catch (e) {
+    if (request === searchRequest) status.textContent = e instanceof TypeError ? "搜尋失敗" : e.message;
+  }
+}
+searchInput?.addEventListener("compositionstart", () => { composing = true; searchRequest++; });
+searchInput?.addEventListener("compositionend", () => { composing = false; findPlaces(false); });
+searchInput?.addEventListener("input", (e) => {
+  if (!e.isComposing && !composing) findPlaces(false);
+});
+searchInput?.addEventListener("keydown", (e) => {
+  if (e.isComposing || composing || e.keyCode === 229) return;
+  const results = $("search-results").children;
+  if (e.key === "Enter" && selectedPlace >= 0) {
+    e.preventDefault();
+    results[selectedPlace]?.click();
+  }
+  if (!results.length || !["ArrowDown", "ArrowUp"].includes(e.key)) return;
+  e.preventDefault();
+  results[selectedPlace]?.classList.remove("active");
+  const down = e.key === "ArrowDown";
+  selectedPlace = selectedPlace < 0 ? (down ? 0 : results.length - 1)
+    : (selectedPlace + (down ? 1 : -1) + results.length) % results.length;
+  results[selectedPlace].classList.add("active");
+  results[selectedPlace].scrollIntoView({ block: "nearest" });
+});
+$("search-form")?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (!composing) findPlaces(true);
+});
+
 // ----- 上傳 -----
 const dialog = $("upload-dialog");
 let file = null;
 let loc = null;
+let photoGps = null, fromFiles = false, retryGps = false, gpsRequest = 0;
+let locationRequest = 0, photoSource = false;
+function gpsNote(text = "") {
+  const note = $("gps-note");
+  if (!note) return;
+  note.textContent = text;
+  note.hidden = !text;
+}
 
 function setLoc(l, source) {
+  locationRequest++;
+  photoSource = source === "照片拍攝位置";
+  gpsNote();
   loc = l ? { lat: round2(l.lat), lon: round2(l.lon) } : null;
   const el = $("loc-text");
   el.textContent = loc ? `${fmtLatLon(loc)}（${source}）` : "尚未選擇位置";
   el.classList.toggle("ok", !!loc);
-  if (loc) placePick(loc);
+  if (loc && (dialog.open || pickDialog === dialog)) placePick(loc);
   else pickMarker.visible = false;
 }
 
 function resetUpload() {
   file = null;
+  gpsRequest++;
+  photoGps = null;
+  if ($("loc-photo")) $("loc-photo").disabled = false;
   setLoc(null);
   const prev = $("preview");
   if (prev.src) URL.revokeObjectURL(prev.src);
@@ -1303,27 +1726,69 @@ function resetUpload() {
 
 $("btn-upload").addEventListener("click", () => {
   if (!store) return toast("還在載入，請稍等一下");
-  if (store.requiresLogin && !store.user) return $("login-dialog").showModal();
+  if (store.requiresLogin && !store.user) return askLogin("上傳");
   const nick = store.user?.nickname || "";
   $("author").value = "";
   $("author").placeholder = nick || (store.shared ? "" : "匿名");
   $("author-hint").textContent = nick ? `沒填的話會用你的暱稱「${nick}」` : store.shared ? "" : "沒填就顯示「匿名」";
   dialog.showModal();
+  if (loc) placePick(loc);
 });
-dialog.addEventListener("close", () => { if (!picking) pickMarker.visible = false; });
+dialog.addEventListener("close", () => { if (!picking && !dialog.open) pickMarker.visible = false; });
 
-async function chooseFile(f) {
+async function chooseFile(f, original = false, requestedGps = false) {
   if (!f || !f.type.startsWith("image/")) return toast("請選擇圖片檔");
   file = f;
+  photoGps = null;
+  fromFiles = original;
+  retryGps = false;
+  gpsNote();
+  if (photoSource) setLoc(null);
+  const request = ++gpsRequest, position = ++locationRequest;
+  if ($("loc-photo")) $("loc-photo").disabled = true;
   const prev = $("preview");
   if (prev.src) URL.revokeObjectURL(prev.src);
   prev.src = URL.createObjectURL(f);
   prev.hidden = false;
   $("dropzone-text").hidden = true;
-  const gps = await readGps(f);
-  if (gps) setLoc(gps, "照片內的 GPS");
+  const gps = await readGps(f).catch(() => null);
+  if (request !== gpsRequest) return;
+  if ($("loc-photo")) $("loc-photo").disabled = false;
+  photoGps = gps;
+  if (position !== locationRequest) return; // 等待期間可能已手動選了位置
+  if (gps) setLoc(gps, "照片拍攝位置");
+  else if (original || !/Android/i.test(navigator.userAgent)) gpsNote("這張照片沒有拍攝位置");
+  else if (requestedGps) showAndroidHint();
 }
-$("file-input").addEventListener("change", (e) => chooseFile(e.target.files[0]));
+function showAndroidHint() {
+  retryGps = true;
+  gpsNote("相簿選的照片會被 Android 拿掉位置。再按一次，從檔案裡選同一張");
+}
+let requestingGps = false;
+$("file-input").addEventListener("cancel", () => (requestingGps = false));
+$("dropzone").addEventListener("click", (e) => {
+  if (e.target !== $("file-input")) requestingGps = false;
+});
+for (const id of ["file-input", "original-file"]) {
+  $(id)?.addEventListener("change", (e) => {
+    const f = e.target.files[0];
+    e.target.value = ""; // 允許再選同一張
+    if (f) chooseFile(f, id === "original-file", requestingGps);
+    requestingGps = false;
+  });
+}
+$("loc-photo")?.addEventListener("click", () => {
+  if (!file) {
+    requestingGps = true;
+    return $("file-input").click();
+  }
+  if (photoGps) return setLoc(photoGps, "照片拍攝位置");
+  if (/Android/i.test(navigator.userAgent) && !fromFiles) {
+    if (retryGps) return $("original-file")?.click();
+    return showAndroidHint();
+  }
+  gpsNote("這張照片沒有拍攝位置");
+});
 const dz = $("dropzone");
 dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("drag"); });
 dz.addEventListener("dragleave", () => dz.classList.remove("drag"));
@@ -1333,34 +1798,103 @@ dz.addEventListener("drop", (e) => {
   chooseFile(e.dataTransfer.files[0]);
 });
 
-$("loc-gps").addEventListener("click", async () => {
+// ----- 編輯和選位置 -----
+const editDialog = $("edit-dialog");
+let editing = null, editLoc = null, pickDialog = null;
+function setEditLoc(l) {
+  editLoc = { lat: round2(l.lat), lon: round2(l.lon) };
+  $("edit-loc").textContent = fmtLatLon(editLoc);
+  placePick(editLoc);
+}
+$("viewer-edit")?.addEventListener("click", () => {
+  if (!viewing || !store?.canEdit?.(viewing) || !editDialog) return;
+  editing = viewing;
+  editLoc = { lat: editing.lat, lon: editing.lon };
+  $("edit-caption").value = editing.caption || "";
+  $("edit-loc").textContent = fmtLatLon(editLoc);
+  editDialog.showModal();
+});
+editDialog?.addEventListener("close", () => {
+  if (picking || editDialog.open) return;
+  locationRequest++;
+  editing = null;
+  pickMarker.visible = false;
+});
+$("edit-form")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const photo = editing, btn = $("edit-save");
+  if (!photo || !store?.canEdit?.(photo) || btn.disabled) return;
+  btn.disabled = true;
   try {
-    const l = await getPosition();
-    setLoc(l, "目前位置");
-    placeMe(l);
-  } catch (e) {
-    toast(e.message);
+    const saved = await store.update?.(photo, { caption: $("edit-caption").value.trim().slice(0, 280), ...editLoc });
+    if (!saved) return;
+    applyPhoto(saved);
+    if (photo === editing) editDialog.close();
+    toast("已儲存");
+  } catch (err) {
+    toast(err.message);
+  } finally {
+    btn.disabled = false;
   }
 });
+async function locateFor(target) {
+  const request = ++locationRequest;
+  try {
+    const l = await getPosition();
+    if (request !== locationRequest || !target.open) return;
+    if (target === dialog) setLoc(l, "目前位置");
+    else setEditLoc(l);
+    placeMe(l);
+  } catch (e) {
+    if (request === locationRequest) toast(e.message);
+  }
+}
+$("loc-gps").addEventListener("click", () => locateFor(dialog));
+$("edit-gps")?.addEventListener("click", () => locateFor(editDialog));
 
-$("loc-pick").addEventListener("click", () => {
+function beginPick(target) {
+  locationRequest++;
   picking = true;
-  dialog.close();
+  pickDialog = target;
+  target.close();
+  $("gallery").hidden = true;
+  if (target === editDialog) {
+    viewer.close();
+    placePick(editLoc);
+    flyTo(editLoc);
+  }
   document.body.classList.add("picking");
   $("pick-hint").hidden = false;
-});
+}
+$("loc-pick").addEventListener("click", () => beginPick(dialog));
+$("edit-pick")?.addEventListener("click", () => beginPick(editDialog));
 function endPick() {
+  const target = pickDialog;
+  pickDialog = null;
   picking = false;
   document.body.classList.remove("picking");
   $("pick-hint").hidden = true;
-  dialog.showModal();
+  if (target === editDialog) {
+    if (!viewing) {
+      pickMarker.visible = false;
+      editing = null;
+      return;
+    }
+    viewer.showModal();
+  }
+  target?.showModal();
 }
 function finishPick(l) {
-  setLoc(l, "在地球上點選");
+  if (pickDialog === editDialog) setEditLoc(l);
+  else setLoc(l, "在地球上點選");
   endPick();
 }
 $("pick-cancel").addEventListener("click", endPick);
-addEventListener("keydown", (e) => { if (e.key === "Escape" && picking) endPick(); });
+addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !picking || searchDialog?.open || e.isComposing) return;
+  e.preventDefault();
+  endPick();
+});
 
 $("upload-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1424,10 +1958,12 @@ if (sharedId) history.replaceState(null, "", location.pathname);
       const p = photos.find((x) => x.id === sharedId);
       if (p) {
         flyTo(p, 1.6);
-        setTimeout(() => openViewer(p), 1500);
+        setTimeout(() => {
+          if (!picking && markers.has(p.id) && !document.querySelector("dialog[open]")) openViewer(p);
+        }, 1500);
       } else toast("這張照片已經被刪除了");
     }
-    store.subscribe({ onInsert: (p) => addPhoto(p, true), onDelete: (id) => removePhoto(id) });
+    store.subscribe({ onInsert: (p) => addPhoto(p, true), onDelete: removePhoto, onUpdate: applyPhoto });
   } catch (e) {
     console.error(e);
     toast("讀取照片失敗：" + (e.message || e), 8000);

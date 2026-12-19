@@ -33,6 +33,18 @@
   <!-- 圖示（向量，任何解析度都清楚） -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
     <defs>
+      <symbol id="i-heart" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+        <path d="M12 21 3.8 12.6C-1.4 6.8 6.2 0 12 6.1 17.8 0 25.4 6.8 20.2 12.6Z"/>
+      </symbol>
+      <symbol id="i-flag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 21V4c5-4 9 4 15 0v10c-6 4-10-4-15 0"/>
+      </symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+        <path d="m3 21 1-5L17 3a1.5 1.5 0 0 1 2 0l2 2a1.5 1.5 0 0 1 0 2L8 20ZM14 6l4 4"/>
+      </symbol>
+      <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+        <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+      </symbol>
       <symbol id="i-photos" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <rect x="3" y="5" width="15" height="13" rx="2.5"/>
         <path d="M7 3h11.5A2.5 2.5 0 0 1 21 5.5V15"/>
@@ -106,6 +118,7 @@
         <img id="me-avatar" alt="" referrerpolicy="no-referrer">
         <span id="me-name"></span>
       </button>
+      <button id="btn-reports" class="icon-btn" title="檢舉" aria-label="檢舉" hidden><svg class="ic"><use href="#i-flag"/></svg><b id="reports-count" hidden></b></button>
       <button id="btn-signout" class="icon-btn" title="登出" aria-label="登出"><svg class="ic"><use href="#i-logout"/></svg></button>
     </div>
   </div>
@@ -114,10 +127,28 @@
 
   <nav class="actions">
     <button id="btn-gallery" class="btn" title="最新照片"><svg class="ic"><use href="#i-photos"/></svg><span>照片</span><b id="photo-count">0</b></button>
+    <button id="btn-search" class="btn" aria-label="搜尋"><svg class="ic"><use href="#i-search"/></svg><span>搜尋</span></button>
     <button id="btn-locate" class="btn" title="定位我的位置"><svg class="ic"><use href="#i-locate"/></svg><span>定位我</span></button>
     <button id="btn-refresh" class="btn" title="重新整理網站" aria-label="重新整理網站"><svg class="ic"><use href="#i-refresh"/></svg><span>重新整理</span></button>
     <button id="btn-upload" class="btn primary" title="上傳照片"><svg class="ic"><use href="#i-upload"/></svg><span>上傳照片</span></button>
   </nav>
+
+  <dialog id="search-dialog" aria-label="搜尋地點">
+    <form id="search-form" class="comment-form">
+      <input id="search-input" placeholder="搜尋地點" aria-label="搜尋地點" autocomplete="off" enterkeyhint="search" autofocus>
+      <button class="btn small primary">搜尋</button>
+      <button type="button" class="icon-btn" data-close-dialog aria-label="關閉"><svg class="ic"><use href="#i-close"/></svg></button>
+    </form>
+    <div id="search-results"></div>
+    <p id="search-status" class="muted" role="status"></p>
+    <a id="search-credit" class="tiny" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener" hidden>© OpenStreetMap</a>
+  </dialog>
+
+  <div id="author-filter" class="pick-hint" hidden>
+    <img id="filter-avatar" alt="" referrerpolicy="no-referrer">
+    <span id="filter-name"></span><span id="filter-count"></span>
+    <button id="filter-clear" class="icon-btn" aria-label="回到全部"><svg class="ic"><use href="#i-close"/></svg></button>
+  </div>
 
   <aside id="gallery" class="panel" hidden>
     <div class="panel-head">
@@ -150,10 +181,13 @@
       <fieldset>
         <legend>位置</legend>
         <p id="loc-text" class="loc-text muted">尚未選擇位置</p>
-        <div class="row">
+        <input type="file" id="original-file" hidden>
+        <div class="row loc-actions">
+          <button type="button" id="loc-photo" class="btn small"><svg class="ic"><use href="#i-image"/></svg>照片拍攝位置</button>
           <button type="button" id="loc-gps" class="btn small"><svg class="ic"><use href="#i-locate"/></svg>用我目前的位置</button>
           <button type="button" id="loc-pick" class="btn small"><svg class="ic"><use href="#i-globe"/></svg>在地球上點選</button>
         </div>
+        <p id="gps-note" class="tiny" role="status" hidden></p>
         <p class="muted tiny">為了保護隱私，座標會四捨五入到約 1 公里。</p>
       </fieldset>
 
@@ -168,6 +202,49 @@
       <p id="upload-error" class="error" hidden></p>
       <button type="submit" id="upload-submit" class="btn primary wide">上傳到地球</button>
     </form>
+  </dialog>
+
+  <dialog id="edit-dialog">
+    <form id="edit-form">
+      <div class="panel-head">
+        <h2>編輯照片</h2>
+        <button type="button" class="icon-btn" data-close-dialog aria-label="關閉"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <label class="field">說明<textarea id="edit-caption" maxlength="280" rows="3"></textarea></label>
+      <fieldset>
+        <legend>位置</legend>
+        <p id="edit-loc" class="loc-text ok"></p>
+        <div class="row loc-actions">
+          <button type="button" id="edit-gps" class="btn small"><svg class="ic"><use href="#i-locate"/></svg>用我目前的位置</button>
+          <button type="button" id="edit-pick" class="btn small"><svg class="ic"><use href="#i-globe"/></svg>在地球上點選</button>
+        </div>
+      </fieldset>
+      <button id="edit-save" class="btn primary wide">儲存</button>
+    </form>
+  </dialog>
+
+  <dialog id="report-dialog">
+    <form id="report-form">
+      <div class="panel-head">
+        <h2 id="report-title">檢舉照片</h2>
+        <button type="button" class="icon-btn" data-close-dialog aria-label="關閉"><svg class="ic"><use href="#i-close"/></svg></button>
+      </div>
+      <label><input type="radio" name="reason" value="裸露或色情" required>裸露或色情</label>
+      <label><input type="radio" name="reason" value="暴力或血腥">暴力或血腥</label>
+      <label><input type="radio" name="reason" value="騷擾或仇恨">騷擾或仇恨</label>
+      <label><input type="radio" name="reason" value="洩漏他人隱私">洩漏他人隱私</label>
+      <label><input type="radio" name="reason" value="垃圾訊息">垃圾訊息</label>
+      <label><input type="radio" name="reason" value="其他">其他</label>
+      <button id="report-send" class="btn primary wide" disabled>送出</button>
+    </form>
+  </dialog>
+
+  <dialog id="reports-dialog">
+    <div class="panel-head">
+      <h2>檢舉</h2>
+      <button type="button" class="icon-btn" data-close-dialog aria-label="關閉"><svg class="ic"><use href="#i-close"/></svg></button>
+    </div>
+    <div id="reports-list"></div>
   </dialog>
 
   <dialog id="login-dialog">
@@ -202,12 +279,15 @@
       <img id="viewer-img" alt="">
       <div class="viewer-meta">
         <p id="viewer-caption"></p>
-        <p class="muted author-line"><img id="viewer-avatar" alt="" referrerpolicy="no-referrer" hidden><span id="viewer-author"></span><span id="viewer-date"></span></p>
+        <p class="muted author-line"><button id="viewer-person" class="person" disabled><img id="viewer-avatar" alt="" referrerpolicy="no-referrer" hidden><span id="viewer-author"></span></button><span id="viewer-date"></span></p>
         <div class="viewer-foot">
           <p class="muted tiny" id="viewer-loc"></p>
           <div class="viewer-actions">
+            <button type="button" id="viewer-like" class="btn small" aria-pressed="false" aria-label="喜歡" hidden><svg class="ic"><use href="#i-heart"/></svg><span id="like-count"></span></button>
             <button type="button" id="viewer-share" class="btn small"><svg class="ic"><use href="#i-share"/></svg><span id="viewer-share-label">分享</span></button>
-            <button type="button" id="viewer-delete" class="btn small danger" hidden><svg class="ic"><use href="#i-trash"/></svg>刪除這張</button>
+            <button type="button" id="viewer-edit" class="btn small" hidden><svg class="ic"><use href="#i-edit"/></svg>編輯</button>
+            <button type="button" id="viewer-report" class="btn small" hidden><svg class="ic"><use href="#i-flag"/></svg>檢舉</button>
+            <button type="button" id="viewer-delete" class="btn small danger" hidden><svg class="ic"><use href="#i-trash"/></svg>刪除</button>
           </div>
         </div>
         <section class="comments" aria-label="留言">
@@ -224,7 +304,7 @@
     </div>
   </dialog>
 
-  <div id="toast" class="toast" hidden></div>
+  <div id="toast" class="toast" role="status" hidden></div>
 
   <footer class="credits">
     地球貼圖：<a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener">Solar System Scope</a>（<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>）、<a href="https://www.earthdata.nasa.gov/engage/open-data-services-software/earthdata-developer-portal/gibs-api" target="_blank" rel="noopener">NASA GIBS</a> · <span class="wide-only">日夜依照真實時間 · </span><a href="privacy.html">隱私權政策</a>

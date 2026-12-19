@@ -8,6 +8,9 @@ import { makeThumb } from "./image.js";
 // 縮圖跟原圖放在同一個資料夾，檔名固定加上 .thumb.jpg，不用另外記在資料表
 export const thumbPathOf = (path) => path.replace(/\.[^./]+$/, "") + ".thumb.jpg";
 
+// 檢舉原因：畫面上的字 → 存在資料庫的代號
+const REASONS = { 裸露或色情: "nudity", 暴力或血腥: "violence", 騷擾或仇恨: "harassment", 洩漏他人隱私: "privacy", 垃圾訊息: "spam", 其他: "other" };
+
 export async function createStore() {
   if (SUPABASE_URL && SUPABASE_KEY) return createRemoteStore();
   return createLocalStore();
@@ -29,6 +32,7 @@ async function createRemoteStore() {
     userId: row.user_id,
     imagePath: row.image_path,
     createdAt: row.created_at,
+    likes: row.like_count || 0,
     url: sb.storage.from(BUCKET).getPublicUrl(row.image_path).data.publicUrl,
     thumb: sb.storage.from(BUCKET).getPublicUrl(thumbPathOf(row.image_path)).data.publicUrl,
   });
@@ -65,8 +69,8 @@ async function createRemoteStore() {
   let isAdmin = false;
   const fixing = new Set();
   // 資料庫的上傳規則擋下來時（目前只有「24 小時內上傳太多張」會這樣），換成看得懂的說明
-  const friendly = (e) =>
-    /row-level security/i.test(e?.message || "") ? new Error("24 小時內最多上傳 20 張照片，晚點再來吧") : e;
+  const friendly = (e, msg = "24 小時內最多上傳 20 張照片，晚點再來吧") =>
+    /row-level security/i.test(e?.message || "") ? new Error(msg) : e;
   const checkAdmin = async () => {
     if (!user) return (isAdmin = false);
     const { data, error } = await sb.rpc("is_admin");
@@ -77,7 +81,11 @@ async function createRemoteStore() {
   sb.auth.onAuthStateChange((_event, session) => {
     const prev = user?.id;
     user = toUser(session?.user);
-    if (user?.id !== prev) setTimeout(checkAdmin, 0); // 不能在這個回呼裡直接 await Supabase
+    if (user?.id !== prev)
+      setTimeout(async () => { // 不能在這個回呼裡直接 await Supabase
+        await checkAdmin();
+        listeners.forEach((cb) => cb(user)); // 管理員的按鈕要等查完才知道要不要出現
+      }, 0);
     listeners.forEach((cb) => cb(user));
   });
 
@@ -85,6 +93,7 @@ async function createRemoteStore() {
     shared: true,
     requiresLogin: true,
     get user() { return user; },
+    get isAdmin() { return isAdmin; },
     onAuthChange(cb) { listeners.add(cb); },
     async signIn() {
       const redirectTo = location.origin + location.pathname;
@@ -141,6 +150,15 @@ async function createRemoteStore() {
       }
       return toPhoto(data);
     },
+    // 只有本人能改，而且只能改說明和位置（資料庫也有同樣的限制）
+    canEdit(photo) {
+      return !!user && photo.userId === user.id;
+    },
+    async update(photo, { caption, lat, lon }) {
+      const { data, error } = await sb.from("photos").update({ caption, lat, lon }).eq("id", photo.id).select().single();
+      if (error) throw error;
+      return toPhoto(data);
+    },
     // 舊照片沒有縮圖：本人或管理員看到時順手補上（每張只試一次）
     async fixThumb(photo) {
       if (!user || !(photo.userId === user.id || isAdmin) || !photo.imagePath || fixing.has(photo.id)) return;
@@ -159,6 +177,65 @@ async function createRemoteStore() {
       const { error } = await sb.from("photos").delete().eq("id", photo.id);
       if (error) throw error;
       await sb.storage.from(BUCKET).remove([photo.imagePath, thumbPathOf(photo.imagePath)]);
+    },
+    // ----- 愛心 -----
+    // 資料庫只讓人讀到「自己」按過哪些；每張照片的總數由資料庫自己算（photos.like_count），沒有人查得到是誰按的
+    async listLiked() {
+      if (!user) return new Set();
+      const { data, error } = await sb.from("likes").select("photo_id").limit(5000);
+      if (error) throw error;
+      return new Set(data.map((r) => r.photo_id));
+    },
+    async setLiked(photo, on) {
+      if (!user) throw new Error("請先登入");
+      const { error } = on
+        ? await sb.from("likes").insert({ photo_id: photo.id })
+        : await sb.from("likes").delete().eq("photo_id", photo.id).eq("user_id", user.id);
+      if (error && error.code !== "23505") throw error; // 23505 = 已經按過了（例如在另一台裝置）
+    },
+    // ----- 檢舉 -----
+    // 只有管理員讀得到檢舉，被檢舉的人不會知道是誰檢舉的
+    canReport(item) {
+      return !isAdmin && (!user || item.userId !== user.id);
+    },
+    async report({ photo, comment, reason }) {
+      if (!user) throw new Error("請先登入");
+      const { error } = await sb.from("reports").insert({ photo_id: photo.id, comment_id: comment?.id ?? null, reason: REASONS[reason] || "other" });
+      if (error?.code === "23505") return "already";
+      if (error) throw friendly(error, "24 小時內最多檢舉 30 次，晚點再來吧");
+      return "ok";
+    },
+    async listReports() {
+      if (!isAdmin) return [];
+      const { data, error } = await sb
+        .from("reports")
+        .select("created_at, reason, photo_id, comment_id, photo:photos(*), comment:comments(*)")
+        .eq("resolved", false)
+        .order("created_at", { ascending: false })
+        .limit(1000);
+      if (error) throw error;
+      const items = new Map(); // 同一張照片（或同一則留言）的檢舉合成一項
+      for (const r of data) {
+        if (!r.photo) continue;
+        const key = r.comment_id || r.photo_id;
+        let it = items.get(key);
+        if (!it) {
+          it = { type: r.comment_id ? "comment" : "photo", photo: toPhoto(r.photo), comment: r.comment ? toComment(r.comment) : null, count: 0, reasons: [], latest: r.created_at };
+          items.set(key, it);
+        }
+        it.count++;
+        const reason = Object.keys(REASONS).find((k) => REASONS[k] === r.reason) || "其他";
+        const same = it.reasons.find((x) => x.reason === reason);
+        if (same) same.count++;
+        else it.reasons.push({ reason, count: 1 });
+      }
+      return [...items.values()];
+    },
+    async dismissReports(item) {
+      let q = sb.from("reports").update({ resolved: true }).eq("photo_id", item.photo.id);
+      q = item.comment ? q.eq("comment_id", item.comment.id) : q.is("comment_id", null);
+      const { error } = await q;
+      if (error) throw error;
     },
     // ----- 留言 -----
     async listComments(photo) {
@@ -183,10 +260,11 @@ async function createRemoteStore() {
       const { error } = await sb.from("comments").delete().eq("id", comment.id);
       if (error) throw error;
     },
-    subscribe({ onInsert, onDelete }) {
+    subscribe({ onInsert, onDelete, onUpdate }) {
       sb.channel("photos-feed")
         .on("postgres_changes", { event: "INSERT", schema: "public", table: "photos" }, (p) => onInsert(toPhoto(p.new)))
         .on("postgres_changes", { event: "DELETE", schema: "public", table: "photos" }, (p) => p.old?.id && onDelete(p.old.id))
+        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "photos" }, (p) => onUpdate?.(toPhoto(p.new)))
         .subscribe();
     },
   };
@@ -195,6 +273,10 @@ async function createRemoteStore() {
 function createLocalStore() {
   const KEY = "fanterra.photos.v1";
   const CKEY = "fanterra.comments.v1";
+  const LKEY = "fanterra.likes.v1";
+  const readLiked = () => {
+    try { return new Set(JSON.parse(localStorage.getItem(LKEY))); } catch { return new Set(); }
+  };
   const readComments = () => {
     try { return JSON.parse(localStorage.getItem(CKEY)) || {}; } catch { return {}; }
   };
@@ -212,6 +294,7 @@ function createLocalStore() {
     shared: false,
     requiresLogin: false,
     user: null,
+    isAdmin: false,
     onAuthChange() {},
     async signIn() {},
     async signOut() {},
@@ -227,13 +310,42 @@ function createLocalStore() {
         r.onerror = reject;
         r.readAsDataURL(blob);
       });
-      const photo = { id: crypto.randomUUID(), lat, lon, caption, author, createdAt: new Date().toISOString(), url };
+      const photo = { id: crypto.randomUUID(), lat, lon, caption, author, createdAt: new Date().toISOString(), likes: 0, url };
       write([photo, ...read()]);
       return photo;
     },
     canDelete() {
       return true;
     },
+    canEdit() {
+      return true;
+    },
+    async update(photo, { caption, lat, lon }) {
+      const next = { ...photo, caption, lat, lon };
+      write(read().map((p) => (p.id === photo.id ? { ...p, caption, lat, lon } : p)));
+      return next;
+    },
+    async listLiked() {
+      return readLiked();
+    },
+    async setLiked(photo, on) {
+      const liked = readLiked();
+      if (liked.has(photo.id) === on) return;
+      if (on) liked.add(photo.id);
+      else liked.delete(photo.id);
+      localStorage.setItem(LKEY, JSON.stringify([...liked]));
+      write(read().map((p) => (p.id === photo.id ? { ...p, likes: Math.max(0, (p.likes || 0) + (on ? 1 : -1)) } : p)));
+    },
+    canReport() {
+      return false; // 只有自己看得到，沒有東西要檢舉
+    },
+    async report() {
+      return "ok";
+    },
+    async listReports() {
+      return [];
+    },
+    async dismissReports() {},
     async remove(photo) {
       write(read().filter((p) => p.id !== photo.id));
       const all = readComments();

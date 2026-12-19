@@ -66,11 +66,14 @@ npx serve .        # 或 python -m http.server 8000
 |---|---|
 | `index.html` / `style.css` | 介面 |
 | `js/main.js` | 3D 地球、標記、上傳流程 |
+| `js/taiwan.js` | 拉近台灣時的縣市、鄉鎮市區界線和縣市名稱 |
+| `js/places.js` | 搜尋地點（內建清單；按 Enter 才用 Photon 線上查） |
 | `js/sun.js` | 真實太陽直射點計算（含季節、均時差） |
 | `js/image.js` | 上傳前壓縮照片（長邊 2560px、WebP/JPEG 高品質、去除 EXIF）、產生清單用的小縮圖（`.thumb.jpg`）、讀照片 GPS |
 | `js/store.js` | 資料儲存（Supabase 或瀏覽器） |
 | `config.js` | Supabase 設定 |
 | `supabase/setup.sql` | 資料表、權限、Storage 設定 |
+| `data/` | `places.json`：國家、省州、城市、台灣縣市和鄉鎮的名稱與座標；`taiwan.json`：台灣界線 |
 | `textures/` | 地球貼圖（由 8K 原圖縮成 4K） |
 | `avatars/` | 預設頭像（點右上角的頭像可以換） |
 | `og.jpg` | 分享連結時的預覽圖（1200×630，由 Blender 算圖 `Earth_v2.png` 裁切） |
@@ -82,7 +85,13 @@ npx serve .        # 或 python -m http.server 8000
 - 每張照片上限 5 MB，只接受 JPEG / WebP / PNG。
 - 每個人 24 小時內最多上傳 20 張照片、留言 100 則（管理員不受限制），避免有人灌爆免費空間。
 - 留言可以由留言的人、照片的主人或管理員刪除；照片刪掉時留言一起刪。
+- 愛心每人每張一次，只公開總數；檢舉只有管理員讀得到，每個人 24 小時內最多 30 次。
+- 說明和位置只有本人能改。上傳時間、愛心數由資料庫決定，使用者不能自己填。
 
 ## 授權
 
 地球貼圖：[Solar System Scope](https://www.solarsystemscope.com/textures/)，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。
+
+台灣界線：內政部國土測繪中心，[政府資料開放授權條款第 1 版](https://data.gov.tw/license)，經 [taiwan-atlas](https://github.com/dkaoster/taiwan-atlas)（MIT，© 2020 Daniel Kao）整理並簡化。
+
+地名：[Natural Earth](https://www.naturalearthdata.com/)（公有領域）。線上搜尋：[Photon](https://photon.komoot.io/)，資料 © [OpenStreetMap](https://www.openstreetmap.org/copyright) 貢獻者。
