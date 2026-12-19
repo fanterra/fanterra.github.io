@@ -11,6 +11,11 @@ export const thumbPathOf = (path) => path.replace(/\.[^./]+$/, "") + ".thumb.jpg
 // 檢舉原因：畫面上的字 → 存在資料庫的代號
 const REASONS = { 裸露或色情: "nudity", 暴力或血腥: "violence", 騷擾或仇恨: "harassment", 洩漏他人隱私: "privacy", 垃圾訊息: "spam", 其他: "other" };
 
+// 發布後多久內可以編輯。資料庫另外有一樣的限制（setup.sql 的 limit_photo_edit），要改兩邊一起改
+const EDIT_MS = 15 * 60 * 1000;
+const EDIT_CLOSED = "發布超過 15 分鐘，不能再編輯了";
+const editMsLeft = (photo) => new Date(photo.createdAt).getTime() + EDIT_MS - Date.now();
+
 export async function createStore() {
   if (SUPABASE_URL && SUPABASE_KEY) return createRemoteStore();
   return createLocalStore();
@@ -150,13 +155,16 @@ async function createRemoteStore() {
       }
       return toPhoto(data);
     },
-    // 只有本人能改，而且只能改說明和位置（資料庫也有同樣的限制）
+    // 只有本人能改，只能改說明和位置，而且要在發布後 15 分鐘內（資料庫也有同樣的限制）
     canEdit(photo) {
-      return !!user && photo.userId === user.id;
+      return !!user && photo.userId === user.id && editMsLeft(photo) > 0;
     },
+    editMsLeft,
     async update(photo, { caption, lat, lon }) {
+      if (!user) throw new Error("請先登入");
+      if (editMsLeft(photo) <= 0) throw new Error(EDIT_CLOSED);
       const { data, error } = await sb.from("photos").update({ caption, lat, lon }).eq("id", photo.id).select().single();
-      if (error) throw error;
+      if (error) throw /edit window closed/i.test(error.message) ? new Error(EDIT_CLOSED) : error;
       return toPhoto(data);
     },
     // 舊照片沒有縮圖：本人或管理員看到時順手補上（每張只試一次）
@@ -317,10 +325,12 @@ function createLocalStore() {
     canDelete() {
       return true;
     },
-    canEdit() {
-      return true;
+    canEdit(photo) {
+      return editMsLeft(photo) > 0;
     },
+    editMsLeft,
     async update(photo, { caption, lat, lon }) {
+      if (editMsLeft(photo) <= 0) throw new Error(EDIT_CLOSED);
       const next = { ...photo, caption, lat, lon };
       write(read().map((p) => (p.id === photo.id ? { ...p, caption, lat, lon } : p)));
       return next;

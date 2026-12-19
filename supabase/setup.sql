@@ -79,6 +79,23 @@ drop policy if exists "users rename own photos" on public.photos;
 create policy "users rename own photos" on public.photos
   for update to authenticated using (user_id = auth.uid()) with check (user_id = auth.uid());
 
+-- 說明和位置只能在發布後 15 分鐘內改。換暱稱、頭像不受限制（不會動到這幾欄）
+-- 在 Supabase 後台直接改資料也不受限制（那時沒有登入的使用者）
+create or replace function public.limit_photo_edit() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if auth.uid() is not null
+     and (new.caption, new.lat, new.lon) is distinct from (old.caption, old.lat, old.lon)
+     and old.created_at < now() - interval '15 minutes' then
+    raise exception 'edit window closed';
+  end if;
+  return new;
+end $$;
+revoke execute on function public.limit_photo_edit() from public, anon, authenticated;
+drop trigger if exists photos_edit_window on public.photos;
+create trigger photos_edit_window before update of caption, lat, lon on public.photos
+  for each row execute function public.limit_photo_edit();
+
 -- 新照片即時出現在其他人的畫面上
 do $$ begin
   alter publication supabase_realtime add table public.photos;

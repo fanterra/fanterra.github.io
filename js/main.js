@@ -1039,9 +1039,20 @@ function renderViewerMeta(photo) {
   $("viewer-loc").textContent = fmtLatLon(photo);
   $("viewer-delete").hidden = !store?.canDelete(photo);
   if ($("viewer-person")) $("viewer-person").disabled = !canFilter(photo);
-  if ($("viewer-edit")) $("viewer-edit").hidden = !store?.canEdit?.(photo);
+  renderEditButton(photo);
   if ($("viewer-report")) $("viewer-report").hidden = !store?.canReport?.(photo);
   renderLike();
+}
+// 編輯按鈕只在期限內出現；看著照片的時候到期也會自己收起來
+let editTimer = 0;
+function renderEditButton(photo) {
+  clearTimeout(editTimer);
+  const btn = $("viewer-edit");
+  if (!btn) return;
+  const ok = !!store?.canEdit?.(photo);
+  btn.hidden = !ok;
+  if (!ok) return;
+  editTimer = setTimeout(() => viewing?.id === photo.id && renderEditButton(viewing), (store.editMsLeft?.(photo) || 0) + 1000);
 }
 $("viewer-delete").addEventListener("click", async () => {
   const photo = viewing;
@@ -1823,7 +1834,7 @@ editDialog?.addEventListener("close", () => {
 $("edit-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
   const photo = editing, btn = $("edit-save");
-  if (!photo || !store?.canEdit?.(photo) || btn.disabled) return;
+  if (!photo || btn.disabled) return;
   btn.disabled = true;
   try {
     const saved = await store.update?.(photo, { caption: $("edit-caption").value.trim().slice(0, 280), ...editLoc });
