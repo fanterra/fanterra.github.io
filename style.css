@@ -27,11 +27,111 @@ a { color: var(--accent-2); }
 .tiny { font-size: 12px; }
 
 #loading {
-  position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px;
-  background: var(--bg); z-index: 50; transition: opacity .6s;
+  position: fixed; inset: 0; z-index: 50; overflow: hidden; container-type: size;
+  display: grid; place-items: center; grid-template: 100% / 100%;
 }
-#loading.done { opacity: 0; pointer-events: none; }
-.spinner { width: 42px; height: 42px; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--accent-2); animation: spin 1s linear infinite; }
+#loading > * { grid-area: 1 / 1; position: relative; }
+#loading .sky {
+  background: radial-gradient(circle, transparent 42.1cqh, #061631 42.25cqh, var(--bg) 61cqh);
+}
+/* 球徑跟著實際可視高度，窄螢幕只裁掉左右兩側 */
+#loading .planet {
+  height: 84.55cqh; width: 84.55cqh; border-radius: 50%;
+}
+#loading .surface, #loading .atlas, #loading .limb {
+  position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit;
+}
+#loading .surface { overflow: hidden; }
+#loading .surface::before {
+  content: ""; position: absolute; inset: 0 -30% 0 0;
+  background: radial-gradient(ellipse at 77% 20%, #19518a, #09254c 33%, #04122b 56%, #020712 83%);
+  mask-image: linear-gradient(90deg, #000 77%, transparent);
+}
+#loading .atlas {
+  mask-image: linear-gradient(45deg, #0006 12%, #000 80%);
+}
+#loading .limb {
+  background:
+    radial-gradient(circle, transparent 59%, #368cff12 66%, #45baff70 70%, #b4faff 70.7%),
+    radial-gradient(circle at 79% 12%, #83eaff52, transparent 34%);
+  border: 1px solid #8be4ff;
+  box-shadow: 0 0 1.6cqh #318aff80, inset 0 0 1.4cqh #49caff99;
+  mask-image: linear-gradient(45deg, #0003 14%, #0008 52%, #000 76%);
+}
+/* 定位點與水波 */
+#loading .fix {
+  top: -5.5%; width: clamp(36px, 6cqh, 56px); height: 0;
+}
+#loading .fix::before, #loading .fix::after {
+  content: ""; position: absolute; left: -50%; width: 200%; height: 3cqh; top: -1.5cqh;
+  border-radius: 50%; border: 1px solid #ffbf65;
+}
+#loading .fix::before {
+  background: radial-gradient(ellipse closest-side, #ffeab1 3%, #ffb54766 18%, transparent 85%);
+  box-shadow: 0 0 20px #ffac4038, inset 0 0 10px #ffac4038;
+}
+#loading .fix::after { animation: locator-ring 2.6s ease-out -.8s infinite; }
+#loading .fix svg {
+  position: absolute; bottom: 0; width: 100%; height: auto;
+  filter: drop-shadow(0 2px 5px #070e1c) drop-shadow(0 0 13px #ffa33666);
+  animation: locator-drift 2.6s ease-in-out infinite;
+}
+@keyframes locator-drift { 50% { transform: translateY(-6px); } }
+@keyframes locator-ring {
+  from { transform: scale(.85); opacity: .85; }
+  to { transform: scale(2.35); opacity: 0; }
+}
+#loading .readout {
+  top: 5.5%; width: min(65cqw, clamp(190px, 26cqh, 260px));
+  font-size: clamp(15px, 2cqh, 19px); color: var(--text);
+}
+#loading .readout::before {
+  content: ""; position: absolute; inset: -4cqh -35%;
+  background: radial-gradient(ellipse closest-side, #020916 35%, #020916e6 63%, transparent);
+}
+#loading p {
+  position: relative; display: flex; justify-content: space-between; align-items: baseline;
+  margin: 0 0 12px; letter-spacing: .14em; font-weight: 500; line-height: 1.4;
+}
+#loading-pct {
+  color: var(--accent); font-size: 1.1em; font-variant-numeric: tabular-nums;
+  letter-spacing: .03em; font-weight: 600;
+}
+#loading .track {
+  position: relative; height: 3px; background: #466080;
+  opacity: min(1, var(--progress, 0) * 100);
+}
+#loading .track::before, #loading .track::after { content: ""; position: absolute; inset: 0; }
+#loading .track::before {
+  background: linear-gradient(90deg, #ff982c, var(--accent) 85%, #fff2b3);
+  box-shadow: 0 0 9px #ffb54785; transform-origin: left;
+  transform: scaleX(var(--progress, 0)); transition: transform .42s var(--ease-out);
+}
+#loading .track::after {
+  background: repeating-linear-gradient(90deg, transparent 0 calc(25% - 2px), #020916 0 25%);
+}
+/* 先顯出地表，再收起經緯網、星空與大氣邊緣 */
+#loading.done { pointer-events: none; visibility: hidden; transition: visibility 0s .86s; }
+#loading.done .fix, #loading.done .readout { opacity: 0; transition: opacity .16s; }
+#loading.done .fix::after, #loading.done .fix svg { animation-play-state: paused; }
+#loading.done .surface::before { transform: translateX(-100%); transition: transform .66s ease-in-out; }
+#loading.done .sky { opacity: 0; transition: opacity .42s ease-out .26s; }
+#loading.done .atlas { opacity: 0; transition: opacity .46s ease-out .2s; }
+#loading.done .limb { opacity: 0; transition: opacity .5s ease-out .34s; }
+@media (max-height: 480px) {
+  #loading .fix { top: -9%; }
+  #loading .readout { top: 10%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #loading .fix svg, #loading .fix::after { animation: none; }
+  #loading .fix::after { display: none; }
+  #loading .track::before { transition: none; }
+  #loading.done { opacity: 0; transition: opacity .2s, visibility 0s .2s; }
+  #loading.done .surface::before { transform: none; transition: none; }
+  #loading.done :is(.sky, .atlas, .limb, .fix, .readout) {
+    opacity: 1; transition: none;
+  }
+}
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .brand { position: fixed; top: max(16px, env(safe-area-inset-top)); left: 20px; pointer-events: none; text-shadow: 0 2px 12px #000; }

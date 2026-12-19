@@ -66,7 +66,11 @@ camera.lookAt(0, 0, 0);
 
 // ---------- 貼圖 ----------
 const manager = new THREE.LoadingManager();
-manager.onProgress = (_url, loaded, total) => ($("loading-pct").textContent = `${Math.round((loaded / total) * 100)}%`);
+manager.onProgress = (_url, loaded, total) => {
+  const progress = loaded / total;
+  $("loading-pct").textContent = `${Math.round(progress * 100)}%`;
+  $("loading").style.setProperty("--progress", progress);
+};
 const loadedAll = new Promise((resolve, reject) => {
   manager.onLoad = resolve;
   manager.onError = (url) => reject(new Error("貼圖載入失敗：" + url));
