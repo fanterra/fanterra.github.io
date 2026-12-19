@@ -304,6 +304,25 @@
     </div>
   </dialog>
 
+  <dialog id="confirm-dialog" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text" class="muted"></p>
+      <div class="confirm-actions">
+        <button class="btn">取消</button>
+        <button id="confirm-ok" class="btn danger-fill">刪除</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="link-dialog" aria-label="複製連結">
+    <div class="panel-head">
+      <h2>複製連結</h2>
+      <button type="button" class="icon-btn" data-close-dialog aria-label="關閉"><svg class="ic"><use href="#i-close"/></svg></button>
+    </div>
+    <label class="field"><input id="link-text" readonly aria-label="照片連結"></label>
+  </dialog>
+
   <div id="toast" class="toast" role="status" hidden></div>
 
   <footer class="credits">

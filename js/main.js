@@ -868,6 +868,22 @@ for (const d of document.querySelectorAll("dialog")) {
   d.querySelector("[data-close-dialog]")?.addEventListener("click", () => d.close());
 }
 
+// ----- 刪除前的確認視窗（取代瀏覽器內建的） -----
+// 按「刪除」才會得到 true；取消、按返回、點外面都是 false
+function askDelete(title, text = "刪除後無法復原。") {
+  const d = $("confirm-dialog");
+  if (!d) return Promise.resolve(confirm(title)); // 快取到舊版 index.html 時
+  if (d.open) return Promise.resolve(false);
+  $("confirm-title").textContent = title;
+  $("confirm-text").textContent = text;
+  d.showModal();
+  return new Promise((resolve) => {
+    // close 事件會晚一個畫格才來，所以「刪除」直接看點擊；晚到的上一次 close 也不能算在這一次
+    $("confirm-ok").onclick = () => resolve(true);
+    d.onclose = () => { if (!d.open) resolve(false); };
+  });
+}
+
 // ----- 帳號（Google 登入） -----
 function askLogin(action) {
   const login = $("login-dialog");
@@ -1055,9 +1071,11 @@ function renderEditButton(photo) {
   editTimer = setTimeout(() => viewing?.id === photo.id && renderEditButton(viewing), (store.editMsLeft?.(photo) || 0) + 1000);
 }
 $("viewer-delete").addEventListener("click", async () => {
-  const photo = viewing;
-  const others = viewing && store?.user && viewing.userId && viewing.userId !== store.user.id;
-  if (!viewing || !confirm(others ? "這不是你的照片。確定要刪除嗎？" : "確定要刪除這張照片嗎？")) return;
+  const photo = viewing, btn = $("viewer-delete");
+  if (!photo || btn.disabled) return;
+  const others = store?.user && photo.userId && photo.userId !== store.user.id;
+  if (!(await askDelete("刪除這張照片？", others ? "這不是你的照片。刪除後無法復原。" : undefined))) return;
+  btn.disabled = true;
   try {
     await store.remove(photo);
     removePhoto(photo.id);
@@ -1065,6 +1083,8 @@ $("viewer-delete").addEventListener("click", async () => {
     toast("已刪除");
   } catch (e) {
     toast("刪除失敗：" + (e.message || e), 6000);
+  } finally {
+    btn.disabled = false;
   }
 });
 
@@ -1092,7 +1112,12 @@ async function copyLink(p, labelEl) {
       } catch (e) {
         if (e?.name === "AbortError") return;
       }
-      try { prompt("複製這個連結：", url); } catch { toast(url, 10000); }
+      const d = $("link-dialog");
+      if (!d) return toast(url, 10000); // 快取到舊版 index.html 時
+      $("link-text").value = url;
+      if (!d.open) d.showModal();
+      $("link-text").focus();
+      $("link-text").select();
       return;
     }
   }
@@ -1254,7 +1279,7 @@ function reportRow(item) {
         }, 1500);
         return;
       }
-      if (label === "刪除" && !confirm(comment ? "確定要刪除這則留言嗎？" : "確定要刪除這張照片嗎？")) return;
+      if (label === "刪除" && !(await askDelete(comment ? "刪除這則留言？" : "刪除這張照片？"))) return;
       for (const b of actions.children) b.disabled = true;
       try {
         if (label === "忽略") await store.dismissReports?.(item);
@@ -1340,7 +1365,7 @@ function renderComments() {
         del.setAttribute("aria-label", "刪除留言");
         del.innerHTML = '<svg class="ic"><use href="#i-trash"/></svg>';
         del.addEventListener("click", async () => {
-          if (!confirm("確定要刪除這則留言嗎？")) return;
+          if (!(await askDelete("刪除這則留言？"))) return;
           try {
             await store.removeComment(c);
             removeCommentFromView(c);
@@ -1550,6 +1575,7 @@ function applyPhoto(next) {
 function removePhoto(id) {
   if (viewing?.id === id) {
     viewing = null;
+    $("confirm-dialog")?.close();
     $("report-dialog")?.close();
     $("edit-dialog")?.close();
     if (picking && pickDialog === $("edit-dialog")) endPick();

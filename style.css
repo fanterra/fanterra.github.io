@@ -240,6 +240,12 @@ fieldset, .field input, .field textarea { min-width: 0; }
 @keyframes heart { 40% { transform: scale(1.32); } 75% { transform: scale(.92); } }
 .btn.danger { color: #ff9a9a; border-color: rgba(255, 120, 120, .35); }
 .btn.danger:hover { background: rgba(255, 80, 80, .15); }
+.btn.danger-fill { background: #d63a41; color: #fff; border-color: transparent; font-weight: 600; box-shadow: 0 6px 20px -8px rgba(255, 80, 80, .7); }
+.btn.danger-fill:hover { background: #e24b52; }
+#confirm-dialog { width: min(340px, calc(100% - 40px)); padding: 22px 20px 18px; }
+#confirm-dialog h2 { margin: 0 0 8px; font-size: 17px; font-weight: 600; }
+#confirm-dialog p { margin: 0 0 20px; font-size: 14px; line-height: 1.6; }
+.confirm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
 /* ----- 檢舉、搜尋 ----- */
 #btn-reports { position: relative; }
